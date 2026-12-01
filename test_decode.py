@@ -1,6 +1,10 @@
-import os, sys, os, time, tkinter as tk
+import os
+import tempfile, sys, os, time, tkinter as tk
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_TMP = tempfile.mkdtemp(prefix='anabel_')
+_BIG_PSD = os.environ.get('ANABEL_BIG_PSD', r'B:\wargame\Europe1984\cold war 1983 set.psd')
 import numpy as np
 from PIL import Image
 import map_editor as m
@@ -25,7 +29,7 @@ src = [{"name": "底", "img": Image.new("RGBA", (W, H), (240, 235, 220, 255)),
         "offset": (0, 0), "visible": True, "opacity": 1.0, "group": None},
        {"name": "红", "img": Image.new("RGBA", (120, 90), (200, 40, 40, 255)),
         "offset": (50, 40), "visible": True, "opacity": 1.0, "group": None}]
-p1 = r"B:\wargame\AnabelPicture\_d1.psd"
+p1 = os.path.join(_TMP, '_d1.psd')
 psd_io.write_psd(p1, W, H, src)
 app._psd_import_worker(p1, {"max_side": 0, "only_visible": False, "max_layers": 0})
 t1 = time.time()
@@ -36,7 +40,7 @@ check("图层为原分辨率", all(L.scale >= 0.999 for L in app.layers),
       str([round(L.scale, 3) for L in app.layers]))
 
 # 3) 大 PSD：先预览精度，再按原分辨率解码当前层
-PSD = r"B:\wargame\Europe1984\cold war 1983 set.psd"
+PSD = _BIG_PSD
 if os.path.exists(PSD):
     t0 = time.time()
     app._psd_import_worker(PSD, {"max_side": 0, "only_visible": True, "max_layers": 0})

@@ -1,6 +1,10 @@
-import os, sys, os
+import os
+import tempfile, sys, os
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_TMP = tempfile.mkdtemp(prefix='anabel_')
+_BIG_PSD = os.environ.get('ANABEL_BIG_PSD', r'B:\wargame\Europe1984\cold war 1983 set.psd')
 import map_editor as m
 
 PASS, FAIL = [], []
@@ -35,8 +39,12 @@ if m.is_admin():
     except SystemExit:
         check("已是管理员时直接继续", False)
 
-# 4) 兜底代码确实删除
-src = open(r"B:\wargame\AnabelPicture\map_editor.py", encoding="utf-8").read()
+# 4) 兜底代码确实删除（扫描 anabel 包）
+_pkg = os.path.join(_HERE, "anabel")
+src = ""
+for _fn in sorted(os.listdir(_pkg)):
+    if _fn.endswith(".py"):
+        src += open(os.path.join(_pkg, _fn), encoding="utf-8").read()
 check("写盘兜底已删除", "write_guard" not in src and "report_write_result" not in src)
 check("导出目录兜底已删除", 'os.path.join(self.app_dir(), "导出")' not in src)
 
@@ -48,7 +56,7 @@ app.doc_w, app.doc_h = 160, 120
 app.layers = [m.Layer("底", img)]
 app.active = 0
 app.refresh_layers()
-p = r"B:\wargame\AnabelPicture\_elev_test.png"
+p = os.path.join(_TMP, '_elev_test.png')
 app.export_png(p)
 check("导出正常", os.path.exists(p))
 os.remove(p)

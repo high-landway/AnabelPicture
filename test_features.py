@@ -1,6 +1,10 @@
 """稀疏图层改造后的回归测试（含偏移）"""
-import os, sys, os, io, zipfile
+import os
+import tempfile, sys, os, io, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_TMP = tempfile.mkdtemp(prefix='anabel_')
+_BIG_PSD = os.environ.get('ANABEL_BIG_PSD', r'B:\wargame\Europe1984\cold war 1983 set.psd')
 import numpy as np
 from PIL import Image, ImageDraw
 import map_editor as m
@@ -110,7 +114,7 @@ a = np.asarray(app.layers[0].img)
 check("蒙版限制", tuple(a[150, 380, :3]) == (255, 255, 255))
 
 print("== 导出 ==")
-out_png = r"B:\wargame\AnabelPicture\_r.png"
+out_png = os.path.join(_TMP, '_r.png')
 app.flatten().convert("RGB").save(out_png)
 check("导出 PNG", os.path.exists(out_png) and os.path.getsize(out_png) > 100)
 os.remove(out_png)

@@ -1,6 +1,10 @@
-import os, sys, io, json, zipfile, math
+import os
+import tempfile, sys, io, json, zipfile, math
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_TMP = tempfile.mkdtemp(prefix='anabel_')
+_BIG_PSD = os.environ.get('ANABEL_BIG_PSD', r'B:\wargame\Europe1984\cold war 1983 set.psd')
 from PIL import Image, ImageDraw
 import map_editor as m
 
@@ -30,7 +34,7 @@ app.layers = layers
 app.active = 0
 app.refresh_layers()
 
-out = r"B:\wargame\_gmap_v2.gmap"
+out = os.path.join(_TMP, '_gmap_v2.gmap')
 if os.path.exists(out): os.remove(out)
 n, nc = app.build_gmap(out, name="测试图", counters=True, max_counter_px=64)
 check("瓦片数", n > 0, str(n))
@@ -69,7 +73,7 @@ check("movement 字段", all(k in meta["movement"] for k in
 check("display 字段", all(k in meta["display"] for k in ("showMap", "showLabels", "mapOpacity")))
 
 # 4) 关掉算子
-out2 = r"B:\wargame\_gmap_v2b.gmap"
+out2 = os.path.join(_TMP, '_gmap_v2b.gmap')
 app.build_gmap(out2, name="纯地图", counters=False)
 with zipfile.ZipFile(out2) as z:
     meta2 = json.loads(z.read("meta.json").decode("utf-8"))

@@ -1,6 +1,10 @@
-import os, sys, os, zipfile, json, tkinter as tk
+import os
+import tempfile, sys, os, zipfile, json, tkinter as tk
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_TMP = tempfile.mkdtemp(prefix='anabel_')
+_BIG_PSD = os.environ.get('ANABEL_BIG_PSD', r'B:\wargame\Europe1984\cold war 1983 set.psd')
 import numpy as np
 from PIL import Image, ImageDraw
 import map_editor as m
@@ -38,9 +42,9 @@ check("旧的三个按钮已移除",
       str([t for t in labels if "导出" in t]))
 
 # 2) 三种模式导出（直接传路径）
-p_png = r"B:\wargame\AnabelPicture\_e.png"
-p_zip = r"B:\wargame\AnabelPicture\_e.zip"
-p_psd = r"B:\wargame\AnabelPicture\_e.psd"
+p_png = os.path.join(_TMP, '_e.png')
+p_zip = os.path.join(_TMP, '_e.zip')
+p_psd = os.path.join(_TMP, '_e.psd')
 app.export_png(p_png)
 check("PNG 导出", os.path.exists(p_png) and Image.open(p_png).size == (W, H))
 

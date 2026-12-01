@@ -1,6 +1,10 @@
-import os, sys, os
+import os
+import tempfile, sys, os
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_TMP = tempfile.mkdtemp(prefix='anabel_')
+_BIG_PSD = os.environ.get('ANABEL_BIG_PSD', r'B:\wargame\Europe1984\cold war 1983 set.psd')
 import numpy as np
 from PIL import Image, ImageDraw
 import map_editor as m
@@ -27,7 +31,7 @@ src = [
     {"name": "红块", "img": red, "offset": (50, 40), "visible": True, "opacity": 1.0, "group": "测试组"},
     {"name": "绿块", "img": grn, "offset": (250, 180), "visible": True, "opacity": 1.0, "group": "测试组"},
 ]
-p1 = r"B:\wargame\AnabelPicture\_t1.psd"
+p1 = os.path.join(_TMP, '_t1.psd')
 psd_io.write_psd(p1, W, H, src)
 
 app._psd_import_worker(p1, {"max_side": 0, "only_visible": False, "max_layers": 0})
@@ -50,7 +54,7 @@ app.zoom, app.ox, app.oy = 1.0, 0, 0
 app.on_press(ev(120, 320)); app.on_release(ev(120, 320))
 check("稀疏层绘制", tuple(np.asarray(app.flatten())[320, 120, :3]) == (255, 0, 255))
 
-p2 = r"B:\wargame\AnabelPicture\_t2.psd"
+p2 = os.path.join(_TMP, '_t2.psd')
 app.export_psd(p2)
 check("导出文件", os.path.getsize(p2) > 1000, str(os.path.getsize(p2)))
 dw, dh, items = psd_io.read_psd(p2, max_side=0)

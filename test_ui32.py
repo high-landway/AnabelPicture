@@ -1,6 +1,10 @@
-import os, sys, time, tkinter as tk
+import os
+import tempfile, sys, time, tkinter as tk
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_TMP = tempfile.mkdtemp(prefix='anabel_')
+_BIG_PSD = os.environ.get('ANABEL_BIG_PSD', r'B:\wargame\Europe1984\cold war 1983 set.psd')
 import numpy as np
 from PIL import Image, ImageDraw
 import map_editor as m
@@ -52,8 +56,19 @@ menu = app.extract_menu_obj
 items = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)]
 check("菜单含三项", items == ["提取河流…", "提取国界…", "提取海岸线…"], str(items))
 
+# PSD 部分需要一份真实的大 PSD；没有就跳过（CI 上不提供）
+if not os.path.exists(_BIG_PSD):
+    print("     (跳过 PSD 部分：未找到 %s)" % _BIG_PSD)
+    check("无大 PSD 时跳过", True, "设置环境变量 ANABEL_BIG_PSD 可启用")
+    app.destroy()
+    print()
+    print("通过 %d 项，失败 %d 项" % (len(PASS), len(FAIL)))
+    if FAIL:
+        print("失败：", FAIL)
+    sys.exit(0)
+
 # PSD 导入对话框默认不缩放
-app.open_psd(path=r"B:\wargame\Europe1984\cold war 1983 set.psd")
+app.open_psd(path=_BIG_PSD)
 app.update()
 tops = [w for w in app.winfo_children() if isinstance(w, tk.Toplevel)]
 dlg = tops[-1]
@@ -66,7 +81,7 @@ for t in tops:
 
 # 原生尺寸导入（不缩放）
 t0 = time.time()
-app._psd_import_worker(r"B:\wargame\Europe1984\cold war 1983 set.psd",
+app._psd_import_worker(_BIG_PSD,
                        {"max_side": 0, "only_visible": True, "max_layers": 0})
 print("     原生尺寸打开 %.1fs %dx%d %d 层" % (time.time()-t0, app.doc_w, app.doc_h, len(app.layers)))
 check("文档未被缩小", app.doc_w == 12288 and app.doc_h == 9216, "%dx%d" % (app.doc_w, app.doc_h))
