@@ -1,7 +1,12 @@
-"""PSD 读写模块
+"""PSD / PSB 读写模块
 
-读取：psd-tools（纯 Python，快）
-写入：PhotoshopAPI（C++，支持真实图层与图层组）
+读取：psd-tools（纯 Python，快；同一套 API 同时支持 PSD 与 PSB）
+写入：PhotoshopAPI（C++，按扩展名自动写 PSD 或 PSB，支持真实图层与图层组）
+
+PSB 是 Photoshop 的“大文档格式”（Large Document Format）：
+    · 尺寸上限 30 万像素（PSD 是 3 万）
+    · 文件头 version=2（PSD 为 1），其余图层结构与 PSD 基本一致
+psd-tools 会依据文件头自动识别，调用方无需区分 —— 见 probe_psd() 可查询实际类型。
 """
 from __future__ import annotations
 
@@ -28,6 +33,44 @@ def _clean_name(v):
     if not v:
         return ""
     return str(v).replace("\x00", "").strip()
+
+
+def probe_psd(path):
+    """读取文件头，返回文档类型与基本信息（不解析图层像素）。
+
+    returns: {"kind": "PSB"/"PSD", "version": 1|2, "width", "height",
+              "channels", "depth", "layer_count"}
+    """
+    from psd_tools import PSDImage
+
+    info = {"kind": "PSD", "version": 1, "width": 0, "height": 0,
+            "channels": 0, "depth": 8, "layer_count": 0}
+    psd = PSDImage.open(path)
+    try:
+        version = int(getattr(psd, "version", 1) or 1)
+    except Exception:
+        version = 1
+    info["version"] = version
+    info["kind"] = "PSB" if version >= 2 else "PSD"
+    try:
+        info["width"], info["height"] = psd.size
+    except Exception:
+        pass
+    for attr, key in (("channels", "channels"), ("depth", "depth")):
+        try:
+            info[key] = int(getattr(psd, attr))
+        except Exception:
+            pass
+    try:
+        n = 0
+        for layer in psd.descendants():
+            if getattr(layer, "kind", "") == "group":
+                continue
+            n += 1
+        info["layer_count"] = n
+    except Exception:
+        pass
+    return info
 
 
 def read_psd(path, max_side=6000, only_visible=False, max_layers=0,

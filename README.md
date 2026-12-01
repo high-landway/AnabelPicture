@@ -15,9 +15,9 @@
 | 能力 | 说明 |
 |---|---|
 | 打开图片 | PNG / JPG / JPEG / BMP / TIF / TIFF / WEBP / GIF（8bit、16bit、调色板、灰度、CMYK 均可） |
-| **打开 PSD** | psd-tools 读结构（0.4s），像素按需解码；保留图层组、可见性、不透明度、偏移 |
+| **打开 PSD / PSB** | psd-tools 读结构（0.4s），像素按需解码；保留图层组、可见性、不透明度、偏移。PSB（大文档，上限 30 万像素）与 PSD 共用同一套读取路径 |
 | **打开 .gmap / .zip** | 瓦片地图（可带算子）、AnabelPicture 图层包、纯图片包 |
-| 导出 | 一个入口，可选 **PNG / ZIP 图层包 / PSD / GMAP** |
+| 导出 | 一个入口，可选 **PNG / ZIP 图层包 / PSD 或 PSB / GMAP**（按扩展名决定写 PSD 还是 PSB） |
 | 参考图 | 打开、叠加到画布、拖动、滚轮缩放、调透明度 |
 
 ### 大图渲染
@@ -110,7 +110,7 @@ pyinstaller --noconfirm --onedir --windowed --name AnabelPicture ^
 
 ## 测试
 
-19 套、275 项无界面回归测试，直接 `python test_xxx.py`：
+20 套、295 项无界面回归测试，直接 `python test_xxx.py`：
 
 ```
 test_cerase.py         色擦尺寸
@@ -129,6 +129,7 @@ test_layerscale.py     图层缩放
 test_movelayer.py      图层移动
 test_open_archive.py   打开 .gmap / .zip
 test_psd.py            PSD 读写往返
+test_psb.py            PSB 读写往返（probe_psd / 编辑器打开 / 导出 .psb）
 test_perf.py           大图解码与逐帧重绘性能
 test_ui32.py / ui33.py 工具栏布局
 ```
@@ -139,7 +140,7 @@ test_ui32.py / ui33.py 工具栏布局
 
 ```
 map_editor.py          入口：启动 + 向后兼容的再导出（MapEditor / Layer / is_admin…）
-psd_io.py              PSD 读写（psd-tools 读 / PhotoshopAPI 写）
+psd_io.py              PSD/PSB 读写（psd-tools 读 / PhotoshopAPI 写，probe_psd 可识别类型）
 anabel/
   __init__.py          把下面 8 个 Mixin 组装成单一 MapEditor
   const.py             颜色常量、图标、管理员提权
@@ -154,7 +155,7 @@ anabel/
   files.py             打开图片/归档、导出 PNG/ZIP/PSD/GMAP、帮助面板
   selftest.py          无界面自检
 requirements.txt       依赖
-test_*.py              回归测试（19 套 / 275 项）
+test_*.py              回归测试（20 套 / 295 项）
 ```
 
 实现拆成 Mixin 是为了让每个文件的职责单一；`MapEditor` 仍是唯一的类，所有方法通过 `self` 互通，行为与拆分前一致。

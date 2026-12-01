@@ -24,9 +24,10 @@ class FilesMixin:
     HELP_SECTIONS = (
         ("文件与导出", (
             ("打开地图", "可打开图片，也支持 .gmap / .zip（瓦片地图、图层包、带算子）"),
-            ("打开 PSD…", "PSD 打开后为预览精度，用「解码 ▾」看原像素"),
+            ("打开 PSD…", "支持 PSD 与 PSB（大文档格式）；打开后为预览精度，用「解码 ▾」看原像素"),
             ("打开大图", "PNG/JPG/BMP/TIF/WEBP/GIF 等任意尺寸：自动建缩放金字塔，几十 MB 也在 1 秒内"),
             ("导出…", "一个入口，可选 PNG / ZIP / PSD / GMAP 四种格式"),
+            ("PSD / PSB", "导出时选 .psb 即写成大文档格式（尺寸上限 30 万像素）"),
             ("GMAP 地图包", "GameMap 直接打开：512 瓦片 + 可选算子（小图层→算子）；"
                             "图层名写「红一 5-3-4」会自动变成攻-防-动"),
             ("Ctrl + Z", "撤销"),
@@ -431,8 +432,10 @@ class FilesMixin:
         import psd_io
         if path is None:
             path = self.ask_save(
-                title="导出 PSD", defaultextension=".psd",
-                filetypes=[("Photoshop 文件", "*.psd")])
+                title="导出 PSD / PSB", defaultextension=".psd",
+                filetypes=[("Photoshop 文件 (PSD/PSB)", "*.psd *.psb"),
+                           ("PSD 文件", "*.psd"),
+                           ("PSB 大文档", "*.psb")])
             if not path:
                 return
         self.materialize_all()
@@ -447,7 +450,9 @@ class FilesMixin:
             self.export_error(path, ex)
             return None
         self.remember_dir(path)
-        self.toast("已导出 PSD：%s（%d 层）" % (os.path.basename(path), len(items)))
+        self._last_psd_ext = os.path.splitext(path)[1].lower()
+        kind = "PSB" if self._last_psd_ext == ".psb" else "PSD"
+        self.toast("已导出 %s：%s（%d 层）" % (kind, os.path.basename(path), len(items)))
         return path
 
     def export_error(self, path, ex):
@@ -743,6 +748,7 @@ class FilesMixin:
                 pass
         if ok:
             self.remember_dir(path)
+            self.last_dir = os.path.dirname(os.path.abspath(path))
             self.toast("已导出 .gmap：%s（%d 块瓦片，%d 个算子）"
                        % (os.path.basename(path), n, nc))
             return path
@@ -766,7 +772,7 @@ class FilesMixin:
         options = (
             ("png", "PNG 图片", "所有图层合成一张图片，铺平输出", ".png"),
             ("zip", "ZIP 图层包", "每层一个 PNG + composite.png + manifest.json", ".zip"),
-            ("psd", "PSD 文件", "保留图层、图层组、可见性、不透明度与位置", ".psd"),
+            ("psd", "PSD / PSB 文件", "保留图层、图层组、可见性与位置；存 .psb 即大文档格式", ".psd"),
             ("gmap", "GMAP 地图包", "GameMap 可直接打开：512 瓦片金字塔 + meta.json", ".gmap"),
         )
         for val, title, desc, _ext in options:
@@ -798,9 +804,13 @@ class FilesMixin:
         def do_export():
             m = mode.get()
             ext = {"png": ".png", "zip": ".zip", "psd": ".psd", "gmap": ".gmap"}[m]
+            if m == "psd" and getattr(self, "_last_psd_ext", None) in (".psd", ".psb"):
+                ext = self._last_psd_ext
             types = {"png": [("PNG 图片", "*.png")],
                      "zip": [("ZIP 压缩包", "*.zip")],
-                     "psd": [("Photoshop 文件", "*.psd")],
+                     "psd": [("Photoshop 文件 (PSD/PSB)", "*.psd *.psb"),
+                             ("PSD 文件", "*.psd"),
+                             ("PSB 大文档", "*.psb")],
                      "gmap": [("GameMap 地图包", "*.gmap")]}[m]
             path = self.ask_save(defaultextension=ext, filetypes=types)
             if not path:

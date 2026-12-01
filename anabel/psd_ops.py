@@ -271,8 +271,15 @@ class PsdMixin:
         self._decoded_bytes = 0
         self.refresh_layers()
         self.start_progressive()
-        self.toast("PSD 已打开（%d 层）。当前为预览精度，用「解码 ▾ → 视野内/全部」"
-                   "查看原分辨率像素" % len(items))
+        try:
+            import psd_io
+            info = psd_io.probe_psd(path)
+            kind = "%s（v%d）" % (info["kind"], info["version"])
+            more = "，%d 通道，%d 位" % (info["channels"], info["depth"])
+        except Exception:
+            kind, more = "PSD/PSB", ""
+        self.toast("%s 已打开：%d×%d，%d 层%s。当前为预览精度，用「解码 ▾」看原像素"
+                   % (kind, self.doc_w, self.doc_h, len(items), more))
 
     def open_psd(self, path=None):
         try:
@@ -283,7 +290,11 @@ class PsdMixin:
             return
         if path is None:
             path = self.ask_open(
-                title="打开 PSD", filetypes=[("Photoshop 文件", "*.psd *.psb"), ("所有文件", "*.*")])
+                title="打开 PSD / PSB",
+                filetypes=[("Photoshop 文件 (PSD/PSB)", "*.psd *.psb"),
+                           ("PSD 文件", "*.psd"),
+                           ("PSB 大文档", "*.psb"),
+                           ("所有文件", "*.*")])
             if not path:
                 return
         win = tk.Toplevel(self)

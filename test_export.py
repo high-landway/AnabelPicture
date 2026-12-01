@@ -75,7 +75,7 @@ def collect(w):
         except Exception: pass
         collect(c)
 if tops: collect(tops[-1])
-check("四种模式选项", set(labels2) == {"PNG 图片", "ZIP 图层包", "PSD 文件", "GMAP 地图包"}, str(labels2))
+check("四种模式选项", set(labels2) == {"PNG 图片", "ZIP 图层包", "PSD / PSB 文件", "GMAP 地图包"}, str(labels2))
 for t in tops: t.destroy()
 
 for f in (p_png, p_zip, p_psd):
