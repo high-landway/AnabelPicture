@@ -1,0 +1,156 @@
+# AnabelPicture
+
+一款面向**地图绘制与兵棋制图**的轻量图像编辑器，Windows 桌面程序，单文件源码 + Tkinter 界面，无需安装。
+
+主要特点是**能吃下巨型 PSD**：1.13 亿像素、752 个图层的 197MB PSD，0.4 秒打开、内存几十 MB、按缩放级别逐层解码，同时还能把成果导出成 GameMap 可读的 `.gmap` 地图包。
+
+---
+
+## 功能
+
+### 文件
+
+| 能力 | 说明 |
+|---|---|
+| 打开图片 | PNG / JPG / BMP / TIF / WEBP |
+| **打开 PSD** | psd-tools 读结构（0.4s），像素按需解码；保留图层组、可见性、不透明度、偏移 |
+| **打开 .gmap / .zip** | 瓦片地图（可带算子）、AnabelPicture 图层包、纯图片包 |
+| 导出 | 一个入口，可选 **PNG / ZIP 图层包 / PSD / GMAP** |
+| 参考图 | 打开、叠加到画布、拖动、滚轮缩放、调透明度 |
+
+### 巨型文件
+
+- **稀疏图层**：每层只存自身区域 + 偏移，和 PSD 原生存储一致
+- **渐进渲染**：先秒开看构图，再后台逐层解码，界面全程可用
+- **解码 ▾**：当前图层 / 视野内 / 全部 → 原分辨率
+- **低分辨率底板缓存**：752 层时单帧从 440ms 降到 39ms
+
+实测（12288×9216 / 752 层 / 197MB）：
+
+```
+打开到可操作   0.4 秒
+内存           57 MB
+单帧重绘       39 ms
+全图渲染       约 17 秒（后台进行）
+```
+
+### 绘制
+
+- 画笔 / 橡皮 / **色擦**（独立尺寸与容差，可反选）/ 吸色 / 油漆桶
+- 笔刷：圆形、像素、二值、自定义（PNG、`.abr`）；右键画笔切换；自建笔刷列表持久化
+- **蒙版**：用某图层的线条作限制，笔画严格不越线（可选按线条颜色识别）
+- **移动层**（拖动 / 方向键微调 1px，Shift 10px）
+- **缩放层**（拖动缩放 / 右键输入精确尺寸，锚点可选中心或左上角）
+
+### 图像处理
+
+- **高级提取 ▾**：河流 / 国界 / 海岸线（可指定输出颜色）
+- 高级筛选（删小碎块、过细线条）
+- **颜色转透明**（容差 + 羽化 + 范围）
+- 一键换色（支持按线条粗细限定）
+- 线条清晰化、图像大小、画布大小、裁剪选区
+
+### 图层
+
+- 左键拖 = 框选多层，Alt+拖 = 调整顺序，双击 = 显隐，右键 = 更多
+- 全部显示 / 全部隐藏 / 选中显示 / 选中隐藏
+- 向下合并、高级合并（叠加 / 加色 / 相乘…）
+
+---
+
+## 运行
+
+需要 Python 3.10+（开发环境为 3.12 x64）。
+
+```bash
+pip install -r requirements.txt
+python map_editor.py
+```
+
+按 **F1** 或点右下角「说明 / 快捷键」可在程序内查看全部操作。
+
+> 程序启动时会请求管理员权限（UAC），以便导出到任意文件夹。
+
+---
+
+## 打包
+
+```bash
+pip install pyinstaller
+pyinstaller --noconfirm --onedir --windowed --name AnabelPicture ^
+  --collect-all psd_tools --collect-all photoshopapi --collect-all attrs ^
+  --collect-submodules numpy ^
+  --hidden-import numpy.core --hidden-import numpy.core.multiarray ^
+  --hidden-import numpy.core._multiarray_umath ^
+  map_editor.py
+```
+
+> 图标未随仓库发布（版权原因）。想自定义图标就自己放一个 `appicon.ico`，再加 `--icon appicon.ico`。
+
+产物在 `dist/AnabelPicture/`，整个文件夹可直接复制运行，数据写在同级的 `AnabelPictureData/`。
+
+---
+
+## 测试
+
+18 套、250 项无界面回归测试，直接 `python test_xxx.py`：
+
+```
+test_cerase.py         色擦尺寸
+test_coloralpha.py     颜色转透明
+test_decode.py         原分辨率解码
+test_elevate.py        提权逻辑
+test_export.py         四种导出格式
+test_export_flow.py    导出完整流程
+test_features.py       核心功能（笔刷/图层/提取/蒙版/裁剪…）
+test_filedir.py        文件对话框起始目录
+test_gmap.py           .gmap 结构（瓦片/算子/兜底图）
+test_help.py           说明面板
+test_layerpanel.py     图层面板与拖动排序
+test_layers.py         图层可见性
+test_layerscale.py     图层缩放
+test_movelayer.py      图层移动
+test_open_archive.py   打开 .gmap / .zip
+test_psd.py            PSD 读写往返
+test_ui32.py / ui33.py 工具栏布局
+```
+
+---
+
+## 目录结构
+
+```
+map_editor.py      主程序（界面 + 全部图像功能）
+psd_io.py          PSD 读写（psd-tools 读 / PhotoshopAPI 写）
+requirements.txt   依赖
+test_*.py          回归测试
+```
+
+---
+
+## 已知限制
+
+- 图层组在 PSD 导出时按组名重建，不保留嵌套结构
+- 文字层、智能对象按当前渲染结果导入为像素，不能编辑文字
+- 超大 PSD 在 1:1 时只把**当前图层**解到原分辨率，其余保持低分辨率以保证流畅
+- 1 行动力 = N 像素等兵棋规则不在此程序内，属于 GameMap 的职责
+
+---
+
+## 第三方组件
+
+| 组件 | 用途 | 许可证 |
+|---|---|---|
+| [psd-tools](https://github.com/psd-tools/psd-tools) | 读取 PSD | MIT |
+| [PhotoshopAPI](https://github.com/emildohne/photoshopapi) | 写出 PSD | BSD-3-Clause |
+| [Pillow](https://python-pillow.org/) | 图像处理 | HPND |
+| [NumPy](https://numpy.org/) | 数组运算 | BSD-3-Clause |
+| attrs | psd-tools 依赖 | MIT |
+
+各库的许可证全文见 `libs/*.dist-info/licenses/`（若本地存在）或 PyPI。
+
+---
+
+## 许可证
+
+见 [LICENSE](LICENSE)。

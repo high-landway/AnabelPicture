@@ -1,0 +1,4 @@
+﻿pillow
+numpy
+psd-tools>=1.27
+PhotoshopAPI>=0.9
