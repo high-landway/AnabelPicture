@@ -1,0 +1,82 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: 回归测试（Windows / Python 3.12）
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 环境信息
+        shell: pwsh
+        run: |
+          python -c "import sys, tkinter, PIL, numpy; print(sys.version); print('tk', tkinter.TkVersion); print('PIL', PIL.__version__); print('numpy', numpy.__version__)"
+          python -c "import psd_tools; print('psd-tools', psd_tools.__version__)"
+          python -c "import photoshopapi; print('photoshopapi ok')"
+
+      - name: 逐套运行测试
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $totalPass = 0
+          $totalFail = 0
+          $badFiles = @()
+          Get-ChildItem -Filter 'test_*.py' | Sort-Object Name | ForEach-Object {
+            $name = $_.Name
+            Write-Host "::group::$name"
+            $out = & python $_.FullName 2>&1 | Out-String
+            Write-Host $out
+            Write-Host "::endgroup::"
+            if ($out -match '通过 (\d+) 项，失败 (\d+) 项') {
+              $totalPass += [int]$Matches[1]
+              $totalFail += [int]$Matches[2]
+            } elseif ($out -match '通过 (\d+) 项') {
+              $totalPass += [int]$Matches[1]
+            } else {
+              $badFiles += $name
+            }
+          }
+          Write-Host ""
+          Write-Host "合计：通过 $totalPass 项，失败 $totalFail 项"
+          if ($badFiles.Count -gt 0) {
+            Write-Host "未输出统计的测试文件：$($badFiles -join ', ')"
+          }
+          if ($totalFail -gt 0 -or $badFiles.Count -gt 0) {
+            throw "测试失败：失败 $totalFail 项，异常文件 $($badFiles.Count) 个"
+          }
+
+      - name: 内置自检（打包路径）
+        shell: pwsh
+        run: |
+          python map_editor.py --selftest
+          if (-not (Test-Path 'selftest.log')) { throw '没有生成 selftest.log' }
+          $log = Get-Content 'selftest.log' -Raw
+          Write-Host $log
+          if ($log -notmatch '^OK ') { throw "自检未通过：$log" }
+          if ($log -notmatch 'PSD ok') { throw '自检里 PSD 往返未通过' }
+
+      - name: 失败时保存日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-log
+          path: selftest.log
+          if-no-files-found: ignore

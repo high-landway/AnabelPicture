@@ -1,5 +1,7 @@
 # AnabelPicture
 
+[![tests](https://github.com/high-landway/AnabelPicture/actions/workflows/tests.yml/badge.svg)](https://github.com/high-landway/AnabelPicture/actions/workflows/tests.yml)
+
 一款面向**地图绘制与兵棋制图**的轻量图像编辑器，Windows 桌面程序，单文件源码 + Tkinter 界面，无需安装。
 
 主要特点是**能吃下巨型 PSD**：1.13 亿像素、752 个图层的 197MB PSD，0.4 秒打开、内存几十 MB、按缩放级别逐层解码，同时还能把成果导出成 GameMap 可读的 `.gmap` 地图包。
