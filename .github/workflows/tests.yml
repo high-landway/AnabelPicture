@@ -11,6 +11,10 @@ jobs:
     name: 回归测试（Windows / Python 3.12）
     runs-on: windows-latest
     timeout-minutes: 20
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+      PYTHONLEGACYWINDOWSSTDIO: "0"
 
     steps:
       - uses: actions/checkout@v4

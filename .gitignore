@@ -34,8 +34,12 @@ __pycache__/
 selftest.log
 selftest_compose.png
 _selftest.psd
-_*.py
-_*.png
-_*.gmap
-_*.zip
+# 临时文件（只忽略仓库根目录下以 _ 开头的脚本/产物）
+/_*.py
+/_*.png
+/_*.gmap
+/_*.zip
 _arch_test/
+
+# 注意：anabel/__init__.py 是包入口，绝不能被上面的下划线规则误伤
+!anabel/__init__.py
