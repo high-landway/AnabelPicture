@@ -395,39 +395,91 @@ class PsdMixin:
 
         try:
             doc_w, doc_h, items = psd_io.scan_psd(path, max_side=0, only_visible=False)
-            total = len(items)
-            layers = []
-            for i, it in enumerate(items):
-                if state["stop"]:
-                    raise RuntimeError("cancelled")
-                img = it["loader"](1.0)
-                if img is None:
-                    continue
-                layers.append({"name": it["name"], "img": img, "offset": it["offset"],
-                               "visible": it["visible"], "opacity": it["opacity"],
-                               "group": it["group"]})
-                bar["value"] = int((i + 1) * 100 / max(1, total))
-                lbl.configure(text="解码 %d / %d  %s" % (i + 1, total, it["name"][:20]))
-                win.update()
+        except Exception as ex:
+            win.destroy()
+            messagebox.showerror("读取失败", str(ex))
+            return None
+
+        total = len(items)
+        try:
+            if kind == "zip":
+                # 流式：解一层写一层，不把所有图层的像素都留在内存里
+                import json
+                manifest = {"width": int(doc_w), "height": int(doc_h), "layers": [],
+                            "note": "每层 PNG 只包含自身内容，位置见 offset"}
+                preview_k = min(1.0, 4096.0 / float(max(1, max(doc_w, doc_h))))
+                pw = max(1, int(round(doc_w * preview_k)))
+                ph = max(1, int(round(doc_h * preview_k)))
+                preview = Image.new("RGBA", (pw, ph), (255, 255, 255, 0))
+                with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as z:
+                    for i, it in enumerate(items):
+                        if state["stop"]:
+                            raise RuntimeError("cancelled")
+                        img = it["loader"](1.0)
+                        if img is None:
+                            continue
+                        safe = "".join(ch for ch in (it["name"] or "layer")
+                                       if ch not in '\\/:*?"<>|') or "layer"
+                        fn = "%02d_%s.png" % (i, safe)
+                        buf = io.BytesIO()
+                        img.save(buf, format="PNG")
+                        z.writestr(fn, buf.getvalue())
+                        off = it["offset"]
+                        manifest["layers"].append({
+                            "index": i, "name": it["name"], "file": fn,
+                            "offset": [int(off[0]), int(off[1])],
+                            "visible": bool(it["visible"]),
+                            "opacity": float(it["opacity"]),
+                            "group": it["group"]})
+                        if it["visible"]:
+                            pv = img
+                            if abs(float(it["opacity"]) - 1.0) > 0.001:
+                                pv = pv.copy()
+                                pv.putalpha(pv.split()[3].point(
+                                    lambda v: int(v * float(it["opacity"]))))
+                            if preview_k != 1.0:
+                                pv = pv.resize((max(1, int(round(pv.width * preview_k))),
+                                                max(1, int(round(pv.height * preview_k)))),
+                                               Image.BILINEAR)
+                            try:
+                                preview.alpha_composite(
+                                    pv, (int(round(off[0] * preview_k)),
+                                         int(round(off[1] * preview_k))))
+                            except Exception:
+                                pass
+                        bar["value"] = int((i + 1) * 100 / max(1, total))
+                        lbl.configure(text="解码 %d / %d  %s" % (i + 1, total, it["name"][:20]))
+                        win.update()
+                    buf = io.BytesIO()
+                    preview.convert("RGB").save(buf, format="PNG")
+                    z.writestr("composite.png", buf.getvalue())
+                    manifest["previewScale"] = preview_k
+                    z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+            else:
+                # gmap 需要整幅合成，图层多时同样流式解码后立即叠加并释放
+                layers = []
+                for i, it in enumerate(items):
+                    if state["stop"]:
+                        raise RuntimeError("cancelled")
+                    img = it["loader"](1.0)
+                    if img is None:
+                        continue
+                    layers.append({"name": it["name"], "img": img, "offset": it["offset"],
+                                   "visible": it["visible"], "opacity": it["opacity"],
+                                   "group": it["group"]})
+                    bar["value"] = int((i + 1) * 100 / max(1, total))
+                    lbl.configure(text="解码 %d / %d  %s" % (i + 1, total, it["name"][:20]))
+                    win.update()
+                lbl.configure(text="生成瓦片…"); win.update()
+                self.build_gmap_from(layers, doc_w, doc_h, out_path)
+                layers = None
         except RuntimeError:
             win.destroy()
             self.toast("已取消转换")
             return None
         except Exception as ex:
             win.destroy()
-            messagebox.showerror("转换失败", str(ex))
-            return None
-
-        try:
-            if kind == "zip":
-                lbl.configure(text="写入 ZIP 图层包…"); win.update()
-                self.write_layer_pack(out_path, doc_w, doc_h, layers)
-            else:
-                lbl.configure(text="生成瓦片…"); win.update()
-                self.build_gmap_from(layers, doc_w, doc_h, out_path)
-        except Exception as ex:
-            win.destroy()
-            messagebox.showerror("写入失败", str(ex))
+            messagebox.showerror("转换失败", "%s\n\n%s" % (type(ex).__name__, ex))
             return None
         win.destroy()
         self.toast("已转换：%s" % os.path.basename(out_path))

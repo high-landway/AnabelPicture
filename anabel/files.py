@@ -399,7 +399,11 @@ class FilesMixin:
                     "visible": bool(L.get("visible", True)),
                     "opacity": float(L.get("opacity", 1.0)),
                     "group": L.get("group")})
-            comp = Image.new("RGBA", (int(doc_w), int(doc_h)), (255, 255, 255, 0))
+            # 缩略合成图：按 4096 长边封顶，避免 43200×21600 这种画布直接分配 3.7GB
+            k = min(1.0, 4096.0 / float(max(1, max(doc_w, doc_h))))
+            pw = max(1, int(round(doc_w * k)))
+            ph = max(1, int(round(doc_h * k)))
+            comp = Image.new("RGBA", (pw, ph), (255, 255, 255, 0))
             for L in layers:
                 if not L.get("visible", True):
                     continue
@@ -407,18 +411,28 @@ class FilesMixin:
                 if abs(float(L.get("opacity", 1.0)) - 1.0) > 0.001:
                     img = img.copy()
                     img.putalpha(img.split()[3].point(lambda v: int(v * float(L.get("opacity", 1.0)))))
-                comp.alpha_composite(img, (int((L.get("offset") or (0, 0))[0]),
-                                           int((L.get("offset") or (0, 0))[1])))
+                if k != 1.0:
+                    img = img.resize((max(1, int(round(img.width * k))),
+                                      max(1, int(round(img.height * k)))), Image.BILINEAR)
+                ox, oy = (L.get("offset") or (0, 0))[0], (L.get("offset") or (0, 0))[1]
+                comp.alpha_composite(img, (int(round(ox * k)), int(round(oy * k))))
             buf = io.BytesIO()
             comp.convert("RGB").save(buf, format="PNG")
             z.writestr("composite.png", buf.getvalue())
+            manifest["previewScale"] = k
             z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
         return path
 
     def build_gmap_from(self, layers, doc_w, doc_h, out_path, tile_size=512):
         """用给定的图层列表生成 .gmap（不依赖当前文档状态）。"""
         import json
-        comp = Image.new("RGBA", (int(doc_w), int(doc_h)), (255, 255, 255, 0))
+        # 超大画布按 4000 万像素封顶缩放，否则全幅 RGBA 会吃掉几个 GB
+        MAX_PX = 40_000_000
+        total_px = float(doc_w) * float(doc_h)
+        k = 1.0 if total_px <= MAX_PX else (MAX_PX / total_px) ** 0.5
+        gw = max(1, int(round(doc_w * k)))
+        gh = max(1, int(round(doc_h * k)))
+        comp = Image.new("RGBA", (gw, gh), (255, 255, 255, 0))
         for L in layers:
             if not L.get("visible", True):
                 continue
@@ -426,11 +440,16 @@ class FilesMixin:
             if abs(float(L.get("opacity", 1.0)) - 1.0) > 0.001:
                 img = img.copy()
                 img.putalpha(img.split()[3].point(lambda v: int(v * float(L.get("opacity", 1.0)))))
-            comp.alpha_composite(img, (int((L.get("offset") or (0, 0))[0]),
-                                       int((L.get("offset") or (0, 0))[1])))
-        levels = self.gmap_levels(doc_w, doc_h, tile_size)
+            if k != 1.0:
+                img = img.resize((max(1, int(round(img.width * k))),
+                                  max(1, int(round(img.height * k)))), Image.BILINEAR)
+            ox, oy = (L.get("offset") or (0, 0))[0], (L.get("offset") or (0, 0))[1]
+            comp.alpha_composite(img, (int(round(ox * k)), int(round(oy * k))))
+        levels = self.gmap_levels(gw, gh, tile_size)
         meta = {"name": os.path.splitext(os.path.basename(out_path))[0],
-                "width": int(doc_w), "height": int(doc_h), "tileSize": tile_size,
+                "width": int(gw), "height": int(gh), "tileSize": tile_size,
+                "nativeWidth": int(doc_w), "nativeHeight": int(doc_h),
+                "exportScale": k,
                 "levels": [{"div": l["div"], "cols": l["cols"], "rows": l["rows"],
                             "ext": l["ext"]} for l in levels],
                 "movement": {"pixelsPerMovementPoint": 1, "showMovementRange": False,

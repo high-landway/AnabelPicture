@@ -10,10 +10,45 @@ psd-tools 会依据文件头自动识别，调用方无需区分 —— 见 prob
 """
 from __future__ import annotations
 
+import os
+
 import numpy as np
 from PIL import Image
 
 Image.MAX_IMAGE_PIXELS = None
+
+
+def alloc_budget():
+    """psd-tools 的单次分配预算。
+
+    默认 "unlimited"：psd-tools 会按“整幅画布 × 4 通道”估算峰值，
+    43200×21600 就被算成 14GB，直接把合法的超大 PSD 拒之门外。
+    我们只按图层 bbox 解码（稀疏），所以放开这个上限；
+    想回到保守行为可设环境变量 ANABEL_PSD_MAX_ALLOC=4294967296。
+    """
+    raw = os.environ.get("ANABEL_PSD_MAX_ALLOC", "unlimited").strip()
+    if not raw or raw.lower() in ("unlimited", "none", "0"):
+        return "unlimited"
+    try:
+        return int(float(raw))
+    except Exception:
+        return "unlimited"
+
+
+def _open_psd(path):
+    """统一入口：带上分配预算，兼容老版本 psd-tools 没有该参数的情况。"""
+    from psd_tools import PSDImage
+
+    budget = alloc_budget()
+    try:
+        return PSDImage.open(path, max_alloc_bytes=budget)
+    except TypeError:
+        return PSDImage.open(path)
+    except Exception:
+        # 预算仍不足（例如真的太大）时，退一步用 unlimited 再试一次
+        if budget != "unlimited":
+            return PSDImage.open(path, max_alloc_bytes="unlimited")
+        raise
 
 
 def psd_available():
@@ -45,7 +80,7 @@ def probe_psd(path):
 
     info = {"kind": "PSD", "version": 1, "width": 0, "height": 0,
             "channels": 0, "depth": 8, "layer_count": 0}
-    psd = PSDImage.open(path)
+    psd = _open_psd(path)
     try:
         version = int(getattr(psd, "version", 1) or 1)
     except Exception:
@@ -81,7 +116,7 @@ def read_psd(path, max_side=6000, only_visible=False, max_layers=0,
     """
     from psd_tools import PSDImage
 
-    psd = PSDImage.open(path)
+    psd = _open_psd(path)
     W, H = psd.size
     scale = 1.0
     if max_side and max(W, H) > max_side:
@@ -187,7 +222,7 @@ def scan_psd(path, max_side=6000, only_visible=False, max_layers=0):
     """
     from psd_tools import PSDImage
 
-    psd = PSDImage.open(path)
+    psd = _open_psd(path)
     W, H = psd.size
     scale = 1.0
     if max_side and max(W, H) > max_side:
