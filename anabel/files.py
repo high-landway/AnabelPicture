@@ -1,0 +1,830 @@
+"""AnabelPicture — files 相关功能"""
+from __future__ import annotations
+
+import io
+import json
+import math
+import os
+import re
+import sys
+import time
+import zipfile
+
+import numpy as np
+import tkinter as tk
+from tkinter import messagebox, filedialog, colorchooser, simpledialog, ttk
+from PIL import Image, ImageDraw, ImageFilter, ImageChops, ImageTk
+
+from .const import (APP_TITLE, BG, PANEL, LINE, INK, DIM, CYAN, MAG,
+                    NATO, WP, NEU, SEA)
+from .layer import Layer
+import psd_io
+
+class FilesMixin:
+    HELP_SECTIONS = (
+        ("文件与导出", (
+            ("打开地图", "可打开图片，也支持 .gmap / .zip（瓦片地图、图层包、带算子）"),
+            ("打开 PSD…", "PSD 打开后为预览精度，用「解码 ▾」看原像素"),
+            ("导出…", "一个入口，可选 PNG / ZIP / PSD / GMAP 四种格式"),
+            ("GMAP 地图包", "GameMap 直接打开：512 瓦片 + 可选算子（小图层→算子）；"
+                            "图层名写「红一 5-3-4」会自动变成攻-防-动"),
+            ("Ctrl + Z", "撤销"),
+            ("Ctrl + Y", "重做"),
+            ("F11", "全屏 / 退出全屏"),
+            ("F1", "打开本说明"),
+            ("Esc", "取消选区 / 取消待确认的操作 / 退出全屏"),
+            ("Enter", "确认待执行的操作；无待确认时 = 裁剪到选区"),
+        )),
+        ("画布浏览", (
+            ("滚轮", "以光标为中心缩放画布"),
+            ("中键拖动", "平移画布"),
+            ("平移工具 + 左键拖动", "平移画布"),
+            ("双击画布", "裁剪到当前选区"),
+            ("右键画布", "裁剪 / 取消选区 / 复制 / 粘贴 菜单"),
+            ("窗口 ▾", "适应窗口 / 全屏"),
+        )),
+        ("绘图工具（左侧）", (
+            ("画笔 / 橡皮", "左键拖动绘制；Ctrl+Z 撤销；粗细与不透明度在左侧滑块"),
+            ("右键「画笔」按钮", "选择笔刷（圆形 / 像素 / 二值 / 自定义）"),
+            ("色擦", "只擦与当前颜色接近的像素；大小与容差可在左侧单独调，可反选、可吸色"),
+            ("吸色", "点击画布取色，自动加入自定义调色板"),
+            ("油漆桶", "点击填充连通区域；容差在左侧"),
+            ("框选", "拖出矩形选区，之后按 Enter 确认执行"),
+            ("拖参考", "拖动参考图定位，滚轮缩放参考图"),
+            ("蒙版", "创建 / 移除当前图层的绘制遮罩"),
+            ("移动层", "在画布上拖动当前图层；方向键微调 1px，Shift+方向键 10px"),
+            ("缩放层", "左右拖动缩放当前图层（以中心为准）；精确尺寸用右键「图层大小…」"),
+        )),
+        ("图层列表（右侧）", (
+            ("左键拖动", "框选多个图层（Ctrl+拖动 = 追加选择）"),
+            ("Alt + 左键拖动", "调整图层顺序（可整组移动，支持 Ctrl+Z 撤销）"),
+            ("双击图层", "显示 / 隐藏该图层"),
+            ("右键图层", "隐藏 / 只显示 / 重命名 / 复制 / 删除 / 上移 / 下移 / 合并"),
+            ("Ctrl + D", "复制当前图层"),
+            ("右键 → 图层大小…", "按数值缩放单个图层（保持比例 / 保持中心或左上角）"),
+            ("全部显示 / 全部隐藏", "一键切换所有图层可见性"),
+            ("选中显示 / 选中隐藏", "对框选中的图层批量处理"),
+        )),
+        ("大文件（PSD）", (
+            ("打开 PSD", "0.4 秒读出结构；像素按当前缩放自动解码（预览精度）"),
+            ("解码 ▾ → 当前图层", "把正在编辑的图层解到原分辨率（快）"),
+            ("解码 ▾ → 视野内图层", "把可见图层解到原分辨率（可中途停止）"),
+            ("解码 ▾ → 全部图层", "整份 PSD 全精度解码（很慢，内存大）"),
+            ("在图层上落笔", "若该层还没解码，会先自动解码再画"),
+        )),
+        ("提取与处理（工具栏）", (
+            ("高级提取 ▾", "提取河流 / 国界 / 海岸线，可指定输出颜色"),
+            ("高级筛选…", "删除小碎块或过细的线条"),
+            ("颜色转透明…", "把指定颜色变透明，支持容差与羽化"),
+            ("一键换色…", "按颜色替换，可按线条粗细限定范围"),
+            ("线条清晰化", "对选区内的线条做锐化/二值化"),
+            ("大小 ▾", "图像大小（缩放内容）/ 画布大小（不缩放内容）"),
+        )),
+    )
+
+    def open_map(self):
+        path = self.ask_open(
+            title="打开地图 / 图片 / 地图包",
+            filetypes=[("地图包与图片", "*.gmap *.zip *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp"),
+                       ("GameMap 地图包", "*.gmap"),
+                       ("ZIP 素材包", "*.zip"),
+                       ("图片", "*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp"),
+                       ("全部", "*.*")])
+        if not path:
+            return
+        if os.path.splitext(path)[1].lower() in (".gmap", ".zip"):
+            self.open_archive(path)
+            return
+        try:
+            img = Image.open(path).convert("RGBA")
+        except Exception as ex:
+            messagebox.showerror("打开失败", str(ex)); return
+        if self.layers:
+            self.push_undo()
+        self.doc_w, self.doc_h = img.size
+        self.layers = [Layer("底图", img)]
+        self.active = 0
+        self.sel = None
+        self.crop_mode = False
+        try:
+            self.crop_btn.configure(text="裁剪选区")
+        except Exception:
+            pass
+        self.refresh_layers()
+        self.fit_view()
+
+    def open_archive(self, path):
+        """打开 .gmap / .zip：瓦片地图 / 图片 / AnabelPicture 图层包 / 带算子。"""
+        import json
+        try:
+            z = zipfile.ZipFile(path)
+        except Exception as ex:
+            messagebox.showerror("打开失败", "不是有效的 ZIP 包：\n%s" % ex)
+            return
+        with z:
+            names = z.namelist()
+            meta = None
+            if "meta.json" in names:
+                try:
+                    meta = json.loads(z.read("meta.json").decode("utf-8"))
+                except Exception:
+                    meta = None
+            pack = None
+            if "manifest.json" in names:
+                try:
+                    pack = json.loads(z.read("manifest.json").decode("utf-8"))
+                except Exception:
+                    pack = None
+
+            # 1) 瓦片地图（档次三）
+            if meta and meta.get("levels"):
+                big = self._assemble_tiles(z, meta)
+                if big is None:
+                    messagebox.showerror("打开失败", "瓦片缺失，无法拼出地图")
+                    return
+                new_layers = [Layer(meta.get("name") or "地图", big, (0, 0))]
+                doc_w, doc_h = big.size
+                # 带算子：每个算子作为一个图层
+                for i, c in enumerate(meta.get("counters") or []):
+                    entry = c.get("image") or c.get("img") or c.get("png")
+                    if not entry or entry not in names:
+                        continue
+                    try:
+                        ci = Image.open(io.BytesIO(z.read(entry))).convert("RGBA")
+                    except Exception:
+                        continue
+                    L = Layer(c.get("name") or ("算子%d" % (i + 1)), ci,
+                              (int(c.get("x", 0)), int(c.get("y", 0))))
+                    L.group = c.get("faction")
+                    new_layers.append(L)
+                self._install_archive_layers(path, doc_w, doc_h, new_layers,
+                                             note=("瓦片地图 + %d 个算子" % (len(new_layers) - 1)
+                                                   if len(new_layers) > 1 else "瓦片地图"))
+                return
+
+            # 2) AnabelPicture 图层包
+            if pack and isinstance(pack.get("layers"), list):
+                new_layers = []
+                for item in pack["layers"]:
+                    fn = item.get("file")
+                    if not fn or fn not in names:
+                        continue
+                    try:
+                        li = Image.open(io.BytesIO(z.read(fn))).convert("RGBA")
+                    except Exception:
+                        continue
+                    L = Layer(item.get("name") or fn, li,
+                              tuple(item.get("offset") or (0, 0)))
+                    L.visible = bool(item.get("visible", True))
+                    try:
+                        L.opacity = float(item.get("opacity", 1.0))
+                    except Exception:
+                        L.opacity = 1.0
+                    L.group = item.get("group")
+                    new_layers.append(L)
+                if new_layers:
+                    dw = int(pack.get("width") or max(
+                        L.offset[0] + L.img.width for L in new_layers))
+                    dh = int(pack.get("height") or max(
+                        L.offset[1] + L.img.height for L in new_layers))
+                    self._install_archive_layers(path, dw, dh, new_layers,
+                                                 note="图层包 %d 层" % len(new_layers))
+                    return
+
+            # 3) meta 指定图片（可能在包外）
+            entry = None
+            if meta:
+                for k in ("image", "picture", "map", "file", "bg", "图片"):
+                    if meta.get(k):
+                        entry = meta[k]
+                        break
+            if entry and entry not in names:
+                alt = os.path.join(os.path.dirname(path), entry)
+                if os.path.exists(alt):
+                    img = Image.open(alt).convert("RGBA")
+                    self._install_archive_layers(path, img.width, img.height,
+                                                 [Layer(meta.get("name") or "地图", img, (0, 0))],
+                                                 note="外部图片")
+                    return
+                entry = None
+            if not entry:
+                entry = self._zip_first_image(z, names)
+            if not entry:
+                messagebox.showerror("打开失败", "这个压缩包里既没有瓦片，也没有可用的图片")
+                return
+            img = Image.open(io.BytesIO(z.read(entry))).convert("RGBA")
+            name = (meta or {}).get("name") or os.path.splitext(os.path.basename(entry))[0]
+            self._install_archive_layers(path, img.width, img.height,
+                                         [Layer(name, img, (0, 0))], note="图片包")
+
+    def _install_archive_layers(self, path, doc_w, doc_h, layers, note=""):
+        if self.layers:
+            self.push_undo()
+        self.doc_w, self.doc_h = int(doc_w), int(doc_h)
+        self.layers = layers
+        self.active = len(layers) - 1 if layers else 0
+        self.sel = None
+        self.crop_mode = False
+        try:
+            self.crop_btn.configure(text="裁剪选区")
+        except Exception:
+            pass
+        self.source_path = path
+        self.refresh_layers()
+        self.fit_view()
+        self.toast("已打开 %s（%s）" % (os.path.basename(path), note))
+
+    def _zip_first_image(self, z, names):
+        exts = (".png", ".jpg", ".jpeg", ".bmp", ".gif")
+        for n in names:
+            if n.lower().endswith(exts) and not n.startswith("__MACOSX"):
+                return n
+        return None
+
+    def _assemble_tiles(self, z, meta):
+        """按 meta 的 levels 拼出整幅图（优先 div=1 的那层）。"""
+        W = int(meta.get("width") or 0)
+        H = int(meta.get("height") or 0)
+        ts = int(meta.get("tileSize") or 512)
+        levels = meta.get("levels") or []
+        if not levels:
+            return None
+        levels = sorted(levels, key=lambda l: int(l.get("div", 1)))
+        lv = levels[0]
+        div = max(1, int(lv.get("div", 1)))
+        lw = max(1, int(math.ceil((W or ts) / float(div))))
+        lh = max(1, int(math.ceil((H or ts) / float(div))))
+        cols = int(lv.get("cols") or int(math.ceil(lw / float(ts))))
+        rows = int(lv.get("rows") or int(math.ceil(lh / float(ts))))
+        ext = str(lv.get("ext") or "png")
+        canvas = Image.new("RGBA", (cols * ts, rows * ts), (255, 255, 255, 0))
+        li = levels.index(lv)
+        got = 0
+        for r in range(rows):
+            for c in range(cols):
+                name = "tiles/L%d/%d_%d.%s" % (li, c, r, ext)
+                if name not in z.namelist():
+                    name = name.replace("/L%d/" % li, "/L%d/" % li)
+                if name in z.namelist():
+                    try:
+                        t = Image.open(io.BytesIO(z.read(name))).convert("RGBA")
+                        canvas.paste(t, (c * ts, r * ts))
+                        got += 1
+                    except Exception:
+                        pass
+        if not got:
+            return None
+        if W and H:
+            canvas = canvas.crop((0, 0, W, H))
+        return canvas
+
+    def import_layer(self):
+        if not self.doc_w:
+            self.open_map(); return
+        path = self.ask_open(filetypes=[("图片", "*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp"), ("全部", "*.*")])
+        if not path:
+            return
+        try:
+            img = Image.open(path).convert("RGBA")
+        except Exception as ex:
+            messagebox.showerror("导入失败", str(ex)); return
+        k = min(self.doc_w / img.width, self.doc_h / img.height)
+        w = max(1, int(img.width * k)); h = max(1, int(img.height * k))
+        img = img.resize((w, h), Image.LANCZOS)
+        canvas = Image.new("RGBA", (self.doc_w, self.doc_h), (0, 0, 0, 0))
+        canvas.alpha_composite(img, ((self.doc_w - w) // 2, (self.doc_h - h) // 2))
+        self.push_undo()
+        self.layers.insert(self.active + 1, Layer("导入 %d" % (len(self.layers) + 1), canvas))
+        self.active += 1
+        self.refresh_layers(); self.redraw()
+
+    def flatten(self):
+        key = (self._content_version, self.doc_w, self.doc_h,
+               tuple((id(L.img), L.offset, L.visible, round(L.opacity, 3)) for L in self.layers))
+        if self._flat_cache is not None and self._flat_key == key:
+            return self._flat_cache
+        img = Image.new("RGBA", (max(1, self.doc_w), max(1, self.doc_h)), (0, 0, 0, 0))
+        for L in self.layers:
+            if not L.visible or getattr(L, "pending", False):
+                continue
+            layer = L.img
+            if L.opacity < 0.999:
+                layer = layer.copy()
+                layer.putalpha(layer.split()[3].point(lambda v: int(v * L.opacity)))
+            img.alpha_composite(layer, (L.offset[0], L.offset[1])) if (
+                L.offset[0] >= 0 and L.offset[1] >= 0 and
+                L.offset[0] + layer.width <= img.width and
+                L.offset[1] + layer.height <= img.height) else img.paste(layer, L.offset, layer)
+        self._flat_cache = img
+        self._flat_key = key
+        return img
+
+    def export_png(self, path=None):
+        if not self.doc_w:
+            return
+        self.materialize_all()
+        if path is None:
+            path = self.ask_save(defaultextension=".png",
+                                                filetypes=[("PNG", "*.png")])
+            if not path:
+                return
+        try:
+            self.flatten().convert("RGB").save(path)
+        except Exception as ex:
+            self.export_error(path, ex)
+            return None
+        self.remember_dir(path)
+        self.toast("已导出 PNG：" + os.path.basename(path))
+        return path
+
+    def export_zip(self, path=None):
+        if not self.doc_w:
+            return
+        self.materialize_all()
+        if path is None:
+            path = self.ask_save(defaultextension=".zip",
+                                 filetypes=[("ZIP", "*.zip")])
+            if not path:
+                return
+        self._last_target = path
+        manifest = {"width": self.doc_w, "height": self.doc_h, "layers": [],
+                    "note": "每层 PNG 只包含自身内容，位置见 offset"}
+        payload = []
+        for i, L in enumerate(self.layers):
+            safe = "".join(ch for ch in L.name if ch not in '\\/:*?"<>|') or "layer"
+            fn = "%02d_%s.png" % (i, safe)
+            buf = io.BytesIO()
+            L.img.save(buf, format="PNG")
+            payload.append((fn, buf.getvalue()))
+            manifest["layers"].append({"index": i, "name": L.name, "file": fn,
+                                       "offset": list(L.offset),
+                                       "visible": L.visible, "opacity": L.opacity,
+                                       "group": getattr(L, "group", None)})
+        buf = io.BytesIO()
+        self.flatten().convert("RGB").save(buf, format="PNG")
+        comp = buf.getvalue()
+        import json
+        mani = json.dumps(manifest, ensure_ascii=False, indent=2)
+
+        def _do_zip(target):
+            with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+                for fn, data in payload:
+                    z.writestr(fn, data)
+                z.writestr("composite.png", comp)
+                z.writestr("manifest.json", mani)
+
+        try:
+            _do_zip(path)
+        except Exception as ex:
+            self.export_error(path, ex)
+            return None
+        self.remember_dir(path)
+        self.toast("已导出 ZIP：" + os.path.basename(path))
+        return path
+
+    def export_psd(self, path=None):
+        if not self.layers:
+            self.toast("没有可导出的图层")
+            return
+        import psd_io
+        if path is None:
+            path = self.ask_save(
+                title="导出 PSD", defaultextension=".psd",
+                filetypes=[("Photoshop 文件", "*.psd")])
+            if not path:
+                return
+        self.materialize_all()
+        items = []
+        for L in self.layers:
+            items.append({"name": L.name, "img": L.img, "offset": L.offset,
+                          "visible": L.visible, "opacity": L.opacity,
+                          "group": getattr(L, "group", None)})
+        try:
+            psd_io.write_psd(path, self.doc_w, self.doc_h, items)
+        except Exception as ex:
+            self.export_error(path, ex)
+            return None
+        self.remember_dir(path)
+        self.toast("已导出 PSD：%s（%d 层）" % (os.path.basename(path), len(items)))
+        return path
+
+    def export_error(self, path, ex):
+        messagebox.showerror(
+            "导出失败",
+            "无法写入：\n%s\n\n原因：%s\n\n"
+            "若提示权限不足，请用管理员身份运行本程序。" % (path, ex))
+
+    def gmap_levels(self, w, h, tile_size=512):
+        levels = []
+        div = 1
+        while True:
+            lw = max(1, int(math.ceil(w / float(div))))
+            lh = max(1, int(math.ceil(h / float(div))))
+            cols = max(1, int(math.ceil(lw / float(tile_size))))
+            rows = max(1, int(math.ceil(lh / float(tile_size))))
+            levels.append({"div": div, "cols": cols, "rows": rows,
+                           "ext": "png" if div == 1 else "jpg",
+                           "w": lw, "h": lh})
+            if lw <= tile_size and lh <= tile_size:
+                break
+            div *= 2
+            if div > 4096:
+                break
+        return levels
+
+    def build_gmap(self, path, name=None, tile_size=512,
+                   progress=None, should_stop=None,
+                   counters=False, max_counter_px=96, group_as_faction=True,
+                   fallback_image=True):
+        """导出 GameMap 的 .gmap（档次三：瓦片 + 可选算子）。"""
+        self.materialize_all()
+        W, H = self.doc_w, self.doc_h
+
+        # 先挑出“要做算子”的图层，底图里必须排除它们，否则会重复出现
+        counter_layers = []
+        if counters:
+            for L in self.layers:
+                if not L.visible or getattr(L, "pending", False):
+                    continue
+                w, h = L.img.size
+                if w <= 1 or h <= 1 or max(w, h) > max_counter_px:
+                    continue
+                counter_layers.append(L)
+        exclude = set(id(L) for L in counter_layers)
+
+        img = Image.new("RGBA", (W, H), (255, 255, 255, 0))
+        for L in self.layers:
+            if id(L) in exclude or not L.visible or getattr(L, "pending", False):
+                continue
+            layer = L.img
+            if L.opacity < 0.999:
+                layer = layer.copy()
+                layer.putalpha(layer.split()[3].point(lambda v: int(v * L.opacity)))
+            pos = (int(L.offset[0]), int(L.offset[1]))
+            if (pos[0] >= 0 and pos[1] >= 0 and pos[0] + layer.width <= W
+                    and pos[1] + layer.height <= H):
+                img.alpha_composite(layer, pos)
+            else:
+                img.paste(layer, pos, layer)
+        if img.size != (W, H):
+            fixed = Image.new("RGBA", (W, H), (255, 255, 255, 0))
+            fixed.alpha_composite(img, (0, 0))
+            img = fixed
+        levels = self.gmap_levels(W, H, tile_size)
+        total_tiles = sum(l["cols"] * l["rows"] for l in levels)
+
+        # 兜底底图：整幅 JPEG（不能再用缩略图，否则瓦片缺失时会回退成小图）
+        def make_fallback():
+            flat = Image.new("RGB", img.size, (255, 255, 255))
+            flat.paste(img, (0, 0), img)
+            b = io.BytesIO()
+            flat.save(b, format="JPEG", quality=90)
+            return b.getvalue()
+
+        # 图层 → 算子
+        counters_out = []
+        factions = []
+        faction_color = {}
+        palette = ["#c0392b", "#2e86de", "#27ae60", "#f39c12",
+                   "#8e44ad", "#16a085", "#7f8c8d", "#d35400"]
+        if counter_layers:
+            n = 0
+            for L in counter_layers:
+                n += 1
+                nm = L.name or ("算子%d" % n)
+                av = dv = mv = None
+                mm = re.search(r"\s+(\d{1,2})\s*[-/．]\s*(\d{1,2})\s*[-/．]\s*(\d{1,2})\s*$", nm)
+                if mm:
+                    av, dv, mv = (int(g) for g in mm.groups())
+                    nm = nm[:mm.start()].strip() or ("算子%d" % n)
+                c = {
+                    "name": nm,
+                    "faction": (getattr(L, "group", None) if group_as_faction else None),
+                    "x": int(L.offset[0]),
+                    "y": int(L.offset[1]),
+                    "image": "counters/c%d.png" % n,
+                    "_img": L.img,
+                    "tray": "map",
+                    "status": 0,
+                }
+                if av is not None:
+                    c.update({"attack": av, "defense": dv, "movement": mv})
+                counters_out.append(c)
+                g = getattr(L, "group", None) if group_as_faction else None
+                if g and g not in faction_color:
+                    faction_color[g] = palette[len(faction_color) % len(palette)]
+
+        for g, col in faction_color.items():
+            factions.append({"id": g, "name": g, "color": col})
+
+        meta = {
+            "name": name or os.path.splitext(os.path.basename(path))[0],
+            "width": W,
+            "height": H,
+            "tileSize": tile_size,
+            "levels": [{"div": l["div"], "cols": l["cols"], "rows": l["rows"],
+                        "ext": l["ext"]} for l in levels],
+            "movement": {"pixelsPerMovementPoint": 1,
+                         "showMovementRange": False,
+                         "limitMovementDrag": False,
+                         "simulationMode": False},
+            "display": {"showMap": True, "showLabels": True, "mapOpacity": 1.0},
+        }
+        src = getattr(self, "source_path", None) or getattr(self, "psd_path", None)
+        if src:
+            meta["sourceImage"] = src
+        if factions:
+            meta["factions"] = factions
+        if counters_out:
+            meta["counters"] = [{k: v for k, v in c.items() if not k.startswith("_")}
+                                for c in counters_out]
+
+        done = [0]
+        import json
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            if fallback_image:
+                z.writestr("map.jpg", make_fallback())
+            for c in counters_out:
+                b = io.BytesIO()
+                c["_img"].save(b, format="PNG")
+                z.writestr(c["image"], b.getvalue())
+            for li, lv in enumerate(levels):
+                lw, lh = lv["w"], lv["h"]
+                scaled = img if lv["div"] == 1 else img.resize((lw, lh), Image.LANCZOS)
+                ext = lv["ext"]
+                for r in range(lv["rows"]):
+                    for c in range(lv["cols"]):
+                        if should_stop is not None and should_stop():
+                            raise RuntimeError("cancelled")
+                        box = (c * tile_size, r * tile_size,
+                               min((c + 1) * tile_size, lw),
+                               min((r + 1) * tile_size, lh))
+                        tile = scaled.crop(box)
+                        b = io.BytesIO()
+                        if ext == "png":
+                            tile.save(b, format="PNG")
+                        else:
+                            flat = Image.new("RGB", tile.size, (255, 255, 255))
+                            if tile.mode == "RGBA":
+                                flat.paste(tile, (0, 0), tile)
+                            else:
+                                flat.paste(tile.convert("RGB"), (0, 0))
+                            flat.save(b, format="JPEG", quality=90)
+                        z.writestr("tiles/L%d/%d_%d.%s" % (li, c, r, ext), b.getvalue())
+                        done[0] += 1
+                        if progress is not None and done[0] % 8 == 0:
+                            progress(done[0], total_tiles)
+                scaled = None
+            z.writestr("meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
+        return total_tiles, len(counters_out)
+
+    def gmap_options_dialog(self):
+        """导出 .gmap 前的选项对话框；返回 dict 或 None。"""
+        win = tk.Toplevel(self)
+        win.title("导出 .gmap 选项")
+        win.configure(bg=PANEL)
+        win.geometry("420x360")
+        win.transient(self)
+        opts = {"ok": False, "name": "", "counters": True,
+                "max_px": 96, "group": True, "fallback": True}
+
+        tk.Label(win, text="地图名", bg=PANEL, fg=INK, anchor="w").pack(fill="x", padx=16, pady=(14, 2))
+        nv = tk.StringVar(value=os.path.splitext(os.path.basename(getattr(self, "source_path", "") or "地图"))[0] or "地图")
+        tk.Entry(win, textvariable=nv, bg="#0f1626", fg=INK, insertbackground=INK,
+                 relief="flat").pack(fill="x", padx=16)
+
+        cv = tk.BooleanVar(value=True)
+        tk.Checkbutton(win, text="把图层导出为算子（小于阈值的图层 → 可拖动算子）", variable=cv,
+                       bg=PANEL, fg=INK, selectcolor="#1a2338", activebackground=PANEL,
+                       anchor="w").pack(fill="x", padx=14, pady=(10, 0))
+        mf = tk.Frame(win, bg=PANEL); mf.pack(fill="x", padx=16, pady=2)
+        tk.Label(mf, text="算子最大边长", bg=PANEL, fg=INK, width=12, anchor="w").pack(side="left")
+        mv = tk.IntVar(value=96)
+        tk.Scale(mf, from_=16, to=256, resolution=16, orient="horizontal", variable=mv,
+                 bg=PANEL, fg=INK, highlightthickness=0, troughcolor="#1a2338").pack(side="left", fill="x", expand=True)
+
+        gv = tk.BooleanVar(value=True)
+        tk.Checkbutton(win, text="用图层组名作为阵营（并写入 factions 颜色）", variable=gv,
+                       bg=PANEL, fg=INK, selectcolor="#1a2338", activebackground=PANEL,
+                       anchor="w").pack(fill="x", padx=14)
+
+        fv = tk.BooleanVar(value=True)
+        tk.Checkbutton(win, text="同时写入整幅 map.jpg（瓦片损坏时的兜底底图）", variable=fv,
+                       bg=PANEL, fg=INK, selectcolor="#1a2338", activebackground=PANEL,
+                       anchor="w").pack(fill="x", padx=14, pady=(4, 0))
+        tk.Label(win, text="提示：兜底图用整幅 JPEG，不用缩略图；瓦片仍是 L0 PNG 无损。",
+                 bg=PANEL, fg=DIM, anchor="w", wraplength=380,
+                 font=("Microsoft YaHei", 8)).pack(fill="x", padx=16, pady=(2, 0))
+
+        def ok():
+            opts.update({"ok": True, "name": nv.get().strip() or "地图",
+                         "counters": bool(cv.get()), "max_px": int(mv.get()),
+                         "group": bool(gv.get()), "fallback": bool(fv.get())})
+            win.destroy()
+
+        bar = tk.Frame(win, bg=PANEL); bar.pack(side="bottom", fill="x", padx=16, pady=12)
+        tk.Button(bar, text="取消", command=win.destroy, bg="#1a2338", fg=INK,
+                  relief="flat", pady=8).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        tk.Button(bar, text="开始导出", command=ok, bg="#0d3b52", fg="#d8fbff",
+                  relief="flat", pady=8).pack(side="left", fill="x", expand=True, padx=(4, 0))
+        win.wait_window()
+        return opts if opts["ok"] else None
+
+    def export_gmap(self, path=None):
+        if not self.doc_w:
+            self.toast("请先打开一张图片")
+            return None
+        if path is None:
+            path = self.ask_save(title="导出 .gmap 地图包", defaultextension=".gmap",
+                                 filetypes=[("GameMap 地图包", "*.gmap")])
+            if not path:
+                return None
+        opts = self.gmap_options_dialog()
+        if opts is None:
+            return None
+
+        # 大文档保护：L0 瓦片需要原分辨率合成，可能解码全部图层
+        area = self.doc_w * self.doc_h
+        lazy = sum(1 for L in self.layers if L.loader is not None and L.scale < 0.999)
+        if (area > 40_000_000 and lazy > 20) or len(self.layers) > 200:
+            if not messagebox.askyesno(
+                    "导出大文档",
+                    "当前文档 %d×%d、%d 个图层（其中 %d 层仍是预览精度）。\n\n"
+                    "导出 L0 瓦片需要把这些图层全部解到原分辨率，\n"
+                    "可能占用数 GB 内存并耗时数分钟。\n\n继续？"
+                    % (self.doc_w, self.doc_h, len(self.layers), lazy)):
+                return None
+
+        win = tk.Toplevel(self)
+        win.title("正在生成 .gmap…")
+        win.configure(bg=PANEL)
+        win.geometry("360x130")
+        win.transient(self)
+        lbl = tk.Label(win, text="准备中…", bg=PANEL, fg=INK, anchor="w")
+        lbl.pack(fill="x", padx=14, pady=(14, 4))
+        bar = ttk.Progressbar(win, maximum=100)
+        bar.pack(fill="x", padx=14, pady=6)
+        state = {"stop": False}
+        tk.Button(win, text="取消", command=lambda: state.__setitem__("stop", True),
+                  bg="#1a2338", fg=INK, relief="flat", pady=4).pack(fill="x", padx=14)
+        win.update()
+
+        def progress(i, total):
+            bar["value"] = int(i * 100 / max(1, total))
+            lbl.configure(text="生成瓦片 %d / %d" % (i, total))
+            win.update()
+
+        ok = False
+        n = 0
+        nc = 0
+        try:
+            n, nc = self.build_gmap(path, name=opts["name"], progress=progress,
+                                    should_stop=lambda: state["stop"],
+                                    counters=opts["counters"], max_counter_px=opts["max_px"],
+                                    group_as_faction=opts["group"],
+                                    fallback_image=opts["fallback"])
+            ok = True
+        except RuntimeError:
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+            self.toast("已取消导出")
+        except Exception as ex:
+            import traceback
+            traceback.print_exc()
+            messagebox.showerror("导出 .gmap 失败", str(ex))
+        finally:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        if ok:
+            self.remember_dir(path)
+            self.toast("已导出 .gmap：%s（%d 块瓦片，%d 个算子）"
+                       % (os.path.basename(path), n, nc))
+            return path
+        return None
+
+    def export_dialog(self):
+        """统一的导出入口：PNG / ZIP / PSD。"""
+        if not self.doc_w:
+            self.toast("请先打开一张图片")
+            return
+        win = tk.Toplevel(self)
+        win.title("导出")
+        win.configure(bg=PANEL)
+        win.geometry("440x330")
+        win.transient(self)
+
+        mode = tk.StringVar(value="png")
+        tk.Label(win, text="选择导出格式", bg=PANEL, fg=INK, anchor="w",
+                 font=("Microsoft YaHei", 11)).pack(fill="x", padx=18, pady=(16, 8))
+
+        options = (
+            ("png", "PNG 图片", "所有图层合成一张图片，铺平输出", ".png"),
+            ("zip", "ZIP 图层包", "每层一个 PNG + composite.png + manifest.json", ".zip"),
+            ("psd", "PSD 文件", "保留图层、图层组、可见性、不透明度与位置", ".psd"),
+            ("gmap", "GMAP 地图包", "GameMap 可直接打开：512 瓦片金字塔 + meta.json", ".gmap"),
+        )
+        for val, title, desc, _ext in options:
+            row = tk.Frame(win, bg=PANEL)
+            row.pack(fill="x", padx=14, pady=3)
+            tk.Radiobutton(row, text=title, value=val, variable=mode, bg=PANEL, fg=INK,
+                           selectcolor="#1a2338", activebackground=PANEL,
+                           font=("Microsoft YaHei", 10, "bold"), anchor="w").pack(anchor="w")
+            tk.Label(row, text="    " + desc, bg=PANEL, fg=DIM, anchor="w",
+                     font=("Microsoft YaHei", 9)).pack(anchor="w")
+
+        info = tk.Label(win, text="", bg=PANEL, fg=DIM, anchor="w",
+                        font=("Microsoft YaHei", 9))
+        info.pack(fill="x", padx=18, pady=(6, 0))
+
+        def upd(*_):
+            n = len(self.layers)
+            pending = sum(1 for L in self.layers if getattr(L, "pending", False))
+            txt = "文档 %d×%d，%d 个图层" % (self.doc_w, self.doc_h, n)
+            if pending:
+                txt += "（%d 层待解码，将自动解码）" % pending
+            info.configure(text=txt)
+
+        for v in ("png", "zip", "psd"):
+            pass
+        mode.trace_add("write", lambda *a: upd())
+        upd()
+
+        def do_export():
+            m = mode.get()
+            ext = {"png": ".png", "zip": ".zip", "psd": ".psd", "gmap": ".gmap"}[m]
+            types = {"png": [("PNG 图片", "*.png")],
+                     "zip": [("ZIP 压缩包", "*.zip")],
+                     "psd": [("Photoshop 文件", "*.psd")],
+                     "gmap": [("GameMap 地图包", "*.gmap")]}[m]
+            path = self.ask_save(defaultextension=ext, filetypes=types)
+            if not path:
+                return
+            win.destroy()
+            try:
+                if m == "png":
+                    self.export_png(path)
+                elif m == "zip":
+                    self.export_zip(path)
+                elif m == "gmap":
+                    self.export_gmap(path)
+                else:
+                    self.export_psd(path)
+            except Exception as ex:
+                import traceback
+                traceback.print_exc()
+                messagebox.showerror("导出失败", str(ex))
+
+        bar = tk.Frame(win, bg=PANEL); bar.pack(side="bottom", fill="x", padx=18, pady=14)
+        tk.Button(bar, text="取消", command=win.destroy, bg="#1a2338", fg=INK,
+                  relief="flat", pady=8).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        tk.Button(bar, text="选择位置并导出", command=do_export, bg="#0d3b52", fg="#d8fbff",
+                  relief="flat", pady=8).pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+    def show_help(self):
+        win = tk.Toplevel(self)
+        win.title("AnabelPicture — 说明与快捷键")
+        win.configure(bg=PANEL)
+        win.geometry("640x640")
+        win.transient(self)
+        win.minsize(520, 420)
+
+        tk.Label(win, text="说明与快捷键", bg=PANEL, fg=INK, anchor="w",
+                 font=("Microsoft YaHei", 13, "bold")).pack(fill="x", padx=16, pady=(14, 2))
+        tk.Label(win, text="按 F1 随时打开 / 关闭本窗口，Esc 关闭",
+                 bg=PANEL, fg=DIM, anchor="w",
+                 font=("Microsoft YaHei", 9)).pack(fill="x", padx=16, pady=(0, 8))
+
+        frame = tk.Frame(win, bg=PANEL)
+        frame.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+        txt = tk.Text(frame, bg="#0f1626", fg=INK, relief="flat", wrap="word",
+                      padx=12, pady=10, font=("Microsoft YaHei", 10),
+                      insertbackground=INK)
+        sb = tk.Scrollbar(frame, command=txt.yview, bg=PANEL)
+        txt.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        txt.pack(side="left", fill="both", expand=True)
+
+        txt.tag_configure("h", foreground="#39e7ff", font=("Microsoft YaHei", 11, "bold"),
+                          spacing1=10, spacing3=4)
+        txt.tag_configure("k", foreground="#ffd166", font=("Consolas", 10, "bold"))
+        txt.tag_configure("d", foreground="#c8d0dd")
+
+        for title, rows in self.HELP_SECTIONS:
+            txt.insert("end", title + "\n", "h")
+            for k, d in rows:
+                txt.insert("end", "  " + k, "k")
+                txt.insert("end", "\n      " + d + "\n", "d")
+            txt.insert("end", "\n")
+        txt.configure(state="disabled")
+
+        bar = tk.Frame(win, bg=PANEL)
+        bar.pack(side="bottom", fill="x", padx=16, pady=10)
+        tk.Button(bar, text="关闭 (Esc)", command=win.destroy, bg="#0d3b52", fg="#d8fbff",
+                  relief="flat", pady=8).pack(side="right", fill="x", expand=True)
+        win.bind("<Escape>", lambda e: win.destroy())
+        win.bind("<F1>", lambda e: win.destroy())
+        win.focus_set()

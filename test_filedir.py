@@ -32,8 +32,12 @@ print("落盘内容:", open(app.last_dir_path(), encoding="utf-8").read())
 app.load_last_dir()
 check("重新载入", os.path.normcase(app.last_dir) == os.path.normcase(os.path.dirname(target)))
 
-# 确认所有对话框调用都走了包装（源码级检查）
-src = open(r"B:\wargame\AnabelPicture\map_editor.py", encoding="utf-8").read()
+# 确认所有对话框调用都走了包装（源码级检查：扫描整个 anabel 包）
+pkg_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anabel")
+src = ""
+for fn in sorted(os.listdir(pkg_dir)):
+    if fn.endswith(".py"):
+        src += open(os.path.join(pkg_dir, fn), encoding="utf-8").read()
 check("无遗漏的直接调用", src.count("filedialog.askopenfilename(") == 1 and src.count("filedialog.asksaveasfilename(") == 1,
       "ask_open=%d ask_save=%d" % (src.count("self.ask_open("), src.count("self.ask_save(")))
 

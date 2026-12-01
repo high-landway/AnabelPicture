@@ -120,11 +120,26 @@ test_ui32.py / ui33.py 工具栏布局
 ## 目录结构
 
 ```
-map_editor.py      主程序（界面 + 全部图像功能）
-psd_io.py          PSD 读写（psd-tools 读 / PhotoshopAPI 写）
-requirements.txt   依赖
-test_*.py          回归测试
+map_editor.py          入口：启动 + 向后兼容的再导出（MapEditor / Layer / is_admin…）
+psd_io.py              PSD 读写（psd-tools 读 / PhotoshopAPI 写）
+anabel/
+  __init__.py          把下面 8 个 Mixin 组装成单一 MapEditor
+  const.py             颜色常量、图标、管理员提权
+  layer.py             Layer 数据类（img + offset + mask + group）
+  core.py              初始化、界面构建、工具切换、撤销栈、文件对话框
+  view.py              画布渲染（compose / mipmap / 底板缓存）与鼠标事件
+  paint.py             笔刷、画笔、橡皮、色擦、油漆桶、蒙版
+  layers.py            图层面板、多选、排序、合并、图层缩放
+  image_ops.py         提取（河流/国界/海岸线）、筛选、换色、清晰化、尺寸
+  selection.py         选区、裁剪、复制粘贴
+  psd_ops.py           PSD 打开与按需解码
+  files.py             打开图片/归档、导出 PNG/ZIP/PSD/GMAP、帮助面板
+  selftest.py          无界面自检
+requirements.txt       依赖
+test_*.py              回归测试（18 套 / 250 项）
 ```
+
+实现拆成 Mixin 是为了让每个文件的职责单一；`MapEditor` 仍是唯一的类，所有方法通过 `self` 互通，行为与拆分前一致。
 
 ---
 

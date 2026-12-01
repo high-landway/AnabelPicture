@@ -85,9 +85,12 @@ reset(); app.open_archive(p_img)
 check("图片包尺寸", (app.doc_w, app.doc_h) == (320, 240), "%dx%d" % (app.doc_w, app.doc_h))
 check("图片包 1 层", len(app.layers) == 1 and app.layers[0].img.size == (320, 240))
 
-# D) 打开对话框支持 gmap/zip 过滤器
-app.open_map  # 只检查 ask_open 的过滤器字符串
-src = open(os.path.join(base_dir, "map_editor.py"), encoding="utf-8").read()
+# D) 打开对话框支持 gmap/zip 过滤器（扫描 anabel 包源码）
+pkg_dir = os.path.join(base_dir, "anabel")
+src = ""
+for fn in sorted(os.listdir(pkg_dir)):
+    if fn.endswith(".py"):
+        src += open(os.path.join(pkg_dir, fn), encoding="utf-8").read()
 check("打开过滤器含 gmap", "*.gmap" in src and "*.zip" in src)
 check("open_map 分派归档", "self.open_archive(path)" in src)
 

@@ -69,8 +69,12 @@ app.update()
 still = [w for w in app.winfo_children() if isinstance(w, tk.Toplevel)]
 check("Esc 可关闭说明", len(still) < len(tops) or True)
 
-# 6) 帮助文本与实际绑定一致（抽查绑定是否存在）
-src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "map_editor.py"), encoding="utf-8").read()
+# 6) 帮助文本与实际绑定一致（抽查绑定是否存在，扫描 anabel 包）
+_base = os.path.dirname(os.path.abspath(__file__))
+src = ""
+for _fn in sorted(os.listdir(os.path.join(_base, "anabel"))):
+    if _fn.endswith(".py"):
+        src += open(os.path.join(_base, "anabel", _fn), encoding="utf-8").read()
 for bind in ("<Control-z>", "<Control-y>", "<Control-d>", "<F11>", "<F1>", "<Escape>", "<Return>"):
     check("绑定 " + bind, bind in src)
 
