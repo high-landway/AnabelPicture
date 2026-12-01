@@ -67,6 +67,8 @@ if not os.path.exists(_BIG_PSD):
         print("失败：", FAIL)
     sys.exit(0)
 
+# 关闭“大文件先转换”的分支，直接测导入对话框
+app.PSD_CONVERT_BYTES = 1 << 60
 # PSD 导入对话框默认不缩放
 app.open_psd(path=_BIG_PSD)
 app.update()

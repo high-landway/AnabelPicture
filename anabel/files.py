@@ -380,6 +380,88 @@ class FilesMixin:
         self.toast("已导出 PNG：" + os.path.basename(path))
         return path
 
+    def write_layer_pack(self, path, doc_w, doc_h, layers):
+        """把 [{name,img,offset,visible,opacity,group}] 写成 ZIP 图层包（不依赖编辑器状态）。"""
+        import json
+        manifest = {"width": int(doc_w), "height": int(doc_h), "layers": [],
+                    "note": "每层 PNG 只包含自身内容，位置见 offset"}
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            for i, L in enumerate(layers):
+                safe = "".join(ch for ch in (L.get("name") or "layer")
+                               if ch not in '\\/:*?"<>|') or "layer"
+                fn = "%02d_%s.png" % (i, safe)
+                buf = io.BytesIO()
+                L["img"].save(buf, format="PNG")
+                z.writestr(fn, buf.getvalue())
+                manifest["layers"].append({
+                    "index": i, "name": L.get("name"), "file": fn,
+                    "offset": list(L.get("offset") or (0, 0)),
+                    "visible": bool(L.get("visible", True)),
+                    "opacity": float(L.get("opacity", 1.0)),
+                    "group": L.get("group")})
+            comp = Image.new("RGBA", (int(doc_w), int(doc_h)), (255, 255, 255, 0))
+            for L in layers:
+                if not L.get("visible", True):
+                    continue
+                img = L["img"]
+                if abs(float(L.get("opacity", 1.0)) - 1.0) > 0.001:
+                    img = img.copy()
+                    img.putalpha(img.split()[3].point(lambda v: int(v * float(L.get("opacity", 1.0)))))
+                comp.alpha_composite(img, (int((L.get("offset") or (0, 0))[0]),
+                                           int((L.get("offset") or (0, 0))[1])))
+            buf = io.BytesIO()
+            comp.convert("RGB").save(buf, format="PNG")
+            z.writestr("composite.png", buf.getvalue())
+            z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        return path
+
+    def build_gmap_from(self, layers, doc_w, doc_h, out_path, tile_size=512):
+        """用给定的图层列表生成 .gmap（不依赖当前文档状态）。"""
+        import json
+        comp = Image.new("RGBA", (int(doc_w), int(doc_h)), (255, 255, 255, 0))
+        for L in layers:
+            if not L.get("visible", True):
+                continue
+            img = L["img"]
+            if abs(float(L.get("opacity", 1.0)) - 1.0) > 0.001:
+                img = img.copy()
+                img.putalpha(img.split()[3].point(lambda v: int(v * float(L.get("opacity", 1.0)))))
+            comp.alpha_composite(img, (int((L.get("offset") or (0, 0))[0]),
+                                       int((L.get("offset") or (0, 0))[1])))
+        levels = self.gmap_levels(doc_w, doc_h, tile_size)
+        meta = {"name": os.path.splitext(os.path.basename(out_path))[0],
+                "width": int(doc_w), "height": int(doc_h), "tileSize": tile_size,
+                "levels": [{"div": l["div"], "cols": l["cols"], "rows": l["rows"],
+                            "ext": l["ext"]} for l in levels],
+                "movement": {"pixelsPerMovementPoint": 1, "showMovementRange": False,
+                             "limitMovementDrag": False, "simulationMode": False},
+                "display": {"showMap": True, "showLabels": True, "mapOpacity": 1.0}}
+        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as z:
+            flat = Image.new("RGB", comp.size, (255, 255, 255))
+            flat.paste(comp, (0, 0), comp)
+            b = io.BytesIO(); flat.save(b, format="JPEG", quality=90)
+            z.writestr("map.jpg", b.getvalue())
+            for li, lv in enumerate(levels):
+                lw, lh = lv["w"], lv["h"]
+                scaled = comp if lv["div"] == 1 else comp.resize((lw, lh), Image.LANCZOS)
+                ext = lv["ext"]
+                for r in range(lv["rows"]):
+                    for c in range(lv["cols"]):
+                        box = (c * tile_size, r * tile_size,
+                               min((c + 1) * tile_size, lw), min((r + 1) * tile_size, lh))
+                        tile = scaled.crop(box)
+                        b = io.BytesIO()
+                        if ext == "png":
+                            tile.save(b, format="PNG")
+                        else:
+                            f2 = Image.new("RGB", tile.size, (255, 255, 255))
+                            f2.paste(tile, (0, 0), tile)
+                            f2.save(b, format="JPEG", quality=90)
+                        z.writestr("tiles/L%d/%d_%d.%s" % (li, c, r, ext), b.getvalue())
+                scaled = None
+            z.writestr("meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
+        return out_path
+
     def export_zip(self, path=None):
         if not self.doc_w:
             return
