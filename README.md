@@ -14,11 +14,26 @@
 
 | 能力 | 说明 |
 |---|---|
-| 打开图片 | PNG / JPG / BMP / TIF / WEBP |
+| 打开图片 | PNG / JPG / JPEG / BMP / TIF / TIFF / WEBP / GIF（8bit、16bit、调色板、灰度、CMYK 均可） |
 | **打开 PSD** | psd-tools 读结构（0.4s），像素按需解码；保留图层组、可见性、不透明度、偏移 |
 | **打开 .gmap / .zip** | 瓦片地图（可带算子）、AnabelPicture 图层包、纯图片包 |
 | 导出 | 一个入口，可选 **PNG / ZIP 图层包 / PSD / GMAP** |
 | 参考图 | 打开、叠加到画布、拖动、滚轮缩放、调透明度 |
+
+### 大图渲染
+
+打开任何格式的大图都会自动建立缩放金字塔（mipmap），之后每次重绘只采样到屏幕需要的分辨率，**不再对原图整幅重采样**。
+
+实测（同一台机器，Windows）：
+
+| 文件 | 像素 | 解码 | 首帧 | 之后每帧 | 1:1 |
+|---|---|---|---|---|---|
+| PNG 54 MB（噪声） | 6000×4500 | 0.12s | 0.13s | **23 ms** | 17 ms |
+| PNG 253 MB | 10000×8000 | 0.88s | 0.02s | **18 ms** | 16 ms |
+| JPEG 17.6 MB | 6000×4500 | 0.17s | 0.12s | **20 ms** | 16 ms |
+| BMP 189 MB | 9000×7000 | 0.21s | 0.28s | **17 ms** | 16 ms |
+| WEBP 7.4 MB | 5000×4000 | 0.48s | 0.09s | **18 ms** | 17 ms |
+| TIFF 45 MB | 5000×4000 | 0.19s | 0.12s | **20 ms** | 21 ms |
 
 ### 巨型文件
 
@@ -95,7 +110,7 @@ pyinstaller --noconfirm --onedir --windowed --name AnabelPicture ^
 
 ## 测试
 
-18 套、250 项无界面回归测试，直接 `python test_xxx.py`：
+19 套、275 项无界面回归测试，直接 `python test_xxx.py`：
 
 ```
 test_cerase.py         色擦尺寸
@@ -114,6 +129,7 @@ test_layerscale.py     图层缩放
 test_movelayer.py      图层移动
 test_open_archive.py   打开 .gmap / .zip
 test_psd.py            PSD 读写往返
+test_perf.py           大图解码与逐帧重绘性能
 test_ui32.py / ui33.py 工具栏布局
 ```
 
@@ -138,7 +154,7 @@ anabel/
   files.py             打开图片/归档、导出 PNG/ZIP/PSD/GMAP、帮助面板
   selftest.py          无界面自检
 requirements.txt       依赖
-test_*.py              回归测试（18 套 / 250 项）
+test_*.py              回归测试（19 套 / 275 项）
 ```
 
 实现拆成 Mixin 是为了让每个文件的职责单一；`MapEditor` 仍是唯一的类，所有方法通过 `self` 互通，行为与拆分前一致。

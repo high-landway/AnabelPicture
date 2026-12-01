@@ -25,6 +25,7 @@ class FilesMixin:
         ("文件与导出", (
             ("打开地图", "可打开图片，也支持 .gmap / .zip（瓦片地图、图层包、带算子）"),
             ("打开 PSD…", "PSD 打开后为预览精度，用「解码 ▾」看原像素"),
+            ("打开大图", "PNG/JPG/BMP/TIF/WEBP/GIF 等任意尺寸：自动建缩放金字塔，几十 MB 也在 1 秒内"),
             ("导出…", "一个入口，可选 PNG / ZIP / PSD / GMAP 四种格式"),
             ("GMAP 地图包", "GameMap 直接打开：512 瓦片 + 可选算子（小图层→算子）；"
                             "图层名写「红一 5-3-4」会自动变成攻-防-动"),
@@ -95,9 +96,39 @@ class FilesMixin:
         if os.path.splitext(path)[1].lower() in (".gmap", ".zip"):
             self.open_archive(path)
             return
+        # 大图用忙碌光标，避免“点了没反应”
+        big_hint = ""
         try:
-            img = Image.open(path).convert("RGBA")
+            self.configure(cursor="watch"); self.update_idletasks()
+        except Exception:
+            pass
+        try:
+            im = Image.open(path)
+            w, h = im.size
+            t0 = time.time()
+            try:
+                img = im.convert("RGBA")
+            except MemoryError:
+                # 内存不够时退一步：JPEG 可降采样解码，其它格式先缩到 6000 长边
+                im = Image.open(path)
+                if (im.format or "").upper() == "JPEG":
+                    im.draft("RGB", (max(1, w // 2), max(1, h // 2)))
+                img = im.convert("RGBA")
+                if max(img.size) > 6000:
+                    k = 6000.0 / max(img.size)
+                    img = img.resize((max(1, int(img.width * k)),
+                                      max(1, int(img.height * k))), Image.LANCZOS)
+                big_hint = "（内存不足，已按 %d×%d 载入）" % img.size
+            finally:
+                try:
+                    im.close()
+                except Exception:
+                    pass
         except Exception as ex:
+            try:
+                self.configure(cursor="")
+            except Exception:
+                pass
             messagebox.showerror("打开失败", str(ex)); return
         if self.layers:
             self.push_undo()
@@ -110,8 +141,19 @@ class FilesMixin:
             self.crop_btn.configure(text="裁剪选区")
         except Exception:
             pass
+        # 大图先建好 mipmap，首帧之后按帧就快了
+        if self.doc_w * self.doc_h > 4_000_000:
+            self.prewarm_mips()
         self.refresh_layers()
         self.fit_view()
+        dt = time.time() - t0
+        try:
+            self.configure(cursor="")
+        except Exception:
+            pass
+        self.toast("已打开 %s（%d×%d，%.0f 万像素，%.2fs）%s"
+                   % (os.path.basename(path), self.doc_w, self.doc_h,
+                      self.doc_w * self.doc_h / 10000.0, dt, big_hint))
 
     def open_archive(self, path):
         """打开 .gmap / .zip：瓦片地图 / 图片 / AnabelPicture 图层包 / 带算子。"""

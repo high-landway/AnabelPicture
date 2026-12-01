@@ -53,6 +53,24 @@ class ViewMixin:
             mips[level] = base.reduce(2) if base.width > 64 and base.height > 64 else base
         return mips[level]
 
+    def prewarm_mips(self, level=None):
+        """预先构建 mipmap 缓存，避免首帧对整幅大图反复重采样。"""
+        if not self.layers or not self.doc_w:
+            return 0
+        if level is None:
+            level = min(4, max(0, int(math.floor(math.log2(
+                max(1.0, max(self.doc_w, self.doc_h) / 900.0))))))
+        built = 0
+        for L in self.layers:
+            if L.img.width <= 1 or getattr(L, "pending", False):
+                continue
+            try:
+                self._mip(L, max(0, level))
+            except Exception:
+                continue
+            built += 1
+        return built
+
     def _layer_sig(self, L):
         return (id(L.img), getattr(L, "version", 0), L.visible,
                 round(L.opacity, 3), L.offset, L.img.size)
@@ -144,7 +162,8 @@ class ViewMixin:
                     continue
                 if not self._layer_in_view(layer):
                     continue
-                self._draw_one(base, layer.img, layer.offset, layer.opacity, z, level, view)
+                self._draw_one(base, self._mip(layer, level), layer.offset,
+                               layer.opacity, z, level, view)
                 drawn += 1
                 if drawn > 120:
                     break
@@ -159,7 +178,8 @@ class ViewMixin:
                     continue
                 if not self._layer_in_view(layer):
                     continue
-                self._draw_one(base, layer.img, layer.offset, layer.opacity, z, level, view)
+                self._draw_one(base, self._mip(layer, level), layer.offset,
+                               layer.opacity, z, level, view)
             return base
 
         below = self._plate(0, act) if act > 0 else None
@@ -169,7 +189,7 @@ class ViewMixin:
         if 0 <= act < n:
             L = self.layers[act]
             if L.visible and not getattr(L, "pending", False):
-                self._draw_one(base, L.img, L.offset, L.opacity, z, level, view)
+                self._draw_one(base, self._mip(L, level), L.offset, L.opacity, z, level, view)
         if above is not None:
             self._draw_one(base, above, (0, 0), 1.0, z, 0, view, src_scale=ps)
         return base
