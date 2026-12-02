@@ -1020,70 +1020,146 @@ class FilesMixin:
                   font=("Microsoft YaHei", 10, "bold")).pack(side="left", fill="x",
                                                              expand=True, padx=(4, 0))
 
-    def export_tiles_psd(self, path, cols, rows):
-        """把合成后的画面切成 cols×rows 块，每块写成 PSD，一起放进一个 ZIP。"""
-        import psd_io
-        self.materialize_all()
-        W, H = int(self.doc_w), int(self.doc_h)
-        flat = self.flatten()
-        if flat.mode != "RGBA":
-            flat = flat.convert("RGBA")
+    def render_region(self, box, background=None):
+        """把文档的某个矩形区域（文档坐标）单独合成出来。
 
+        只申请这块区域的画布，内存占用与整幅文档大小无关——
+        分块导出大画布时就靠它，避免一次性分配几个 GB 的全幅 RGBA。
+        """
+        x0, y0, x1, y1 = [int(round(v)) for v in box]
+        tw = max(1, x1 - x0)
+        th = max(1, y1 - y0)
+        out = Image.new("RGBA", (tw, th), background or (0, 0, 0, 0))
+        for L in self.layers:
+            if not L.visible or getattr(L, "pending", False):
+                if getattr(L, "pending", False) and L.loader is not None and L.visible:
+                    # 这块用到了它，按原分辨率解一层（只解这一层）
+                    try:
+                        self.materialize(L, 1.0)
+                    except Exception:
+                        continue
+                else:
+                    continue
+            lx, ly = int(L.offset[0]), int(L.offset[1])
+            lw, lh = L.img.size
+            ix0 = max(x0, lx); iy0 = max(y0, ly)
+            ix1 = min(x1, lx + lw); iy1 = min(y1, ly + lh)
+            if ix1 <= ix0 or iy1 <= iy0:
+                continue
+            piece = L.img.crop((ix0 - lx, iy0 - ly, ix1 - lx, iy1 - ly))
+            if L.opacity < 0.999:
+                piece = piece.copy()
+                piece.putalpha(piece.split()[3].point(lambda v: int(v * L.opacity)))
+            try:
+                out.alpha_composite(piece, (ix0 - x0, iy0 - y0))
+            except Exception:
+                out.paste(piece, (ix0 - x0, iy0 - y0), piece)
+        return out
+
+    def export_tiles_psd(self, path, cols, rows):
+        """把画面切成 cols×rows 块，每块单独渲染并写成 PSD，一起放进一个 ZIP。"""
+        import psd_io
+        W, H = int(self.doc_w), int(self.doc_h)
+        tw = (W + cols - 1) // cols
+        th = (H + rows - 1) // rows
+        total = cols * rows
+
+        # 进度窗口（带取消）
         prog = tk.Toplevel(self)
         prog.title("正在分块导出…")
         prog.configure(bg=PANEL)
-        prog.geometry("360x120")
+        prog.geometry("380x140")
         prog.transient(self)
         lbl = tk.Label(prog, text="准备…", bg=PANEL, fg=INK, anchor="w")
         lbl.pack(fill="x", padx=14, pady=(14, 4))
         bar = ttk.Progressbar(prog, maximum=100)
         bar.pack(fill="x", padx=14, pady=6)
+        state = {"stop": False}
+        tk.Button(prog, text="取消", command=lambda: state.__setitem__("stop", True),
+                  bg="#1a2338", fg=INK, relief="flat", pady=4).pack(fill="x", padx=14)
         prog.update()
 
-        tw = (W + cols - 1) // cols
-        th = (H + rows - 1) // rows
         manifest = {"source": os.path.basename(getattr(self, "_last_target", "") or ""),
                     "width": W, "height": H, "cols": cols, "rows": rows,
                     "tileWidth": tw, "tileHeight": th,
                     "overlap": 1, "format": "PSD", "tiles": []}
-        import tempfile, shutil
+
+        import tempfile, shutil, json
         tmpdir = tempfile.mkdtemp(prefix="anabel_tiles_")
-        total = cols * rows
         done = 0
+        failed = []
         try:
             with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
                 for r in range(rows):
                     for c in range(cols):
+                        if state["stop"]:
+                            raise RuntimeError("cancelled")
                         x0 = c * tw
                         y0 = r * th
-                        # 相邻块各多取 1px，避免拼回去出现接缝
-                        x1 = min(W, (c + 1) * tw + (0 if c == cols - 1 else 1))
-                        y1 = min(H, (r + 1) * th + (0 if r == rows - 1 else 1))
-                        tile = flat.crop((x0, y0, x1, y1))
-                        name = "块_r%dc%02d_%d-%d.psd" % (r, c, x0, y0)
-                        tmp_psd = os.path.join(tmpdir, "%d_%d.psd" % (r, c))
-                        psd_io.write_psd(tmp_psd, tile.width, tile.height,
-                                         [{"name": "块", "img": tile, "offset": (0, 0),
-                                           "visible": True, "opacity": 1.0, "group": None}])
-                        with open(tmp_psd, "rb") as f:
-                            z.writestr(name, f.read())
-                        os.remove(tmp_psd)
-                        manifest["tiles"].append({
-                            "file": name, "row": r, "col": c,
-                            "x": x0, "y": y0, "width": tile.width, "height": tile.height})
+                        # 相邻块各多取 1px，拼回去没有接缝
+                        x1 = min(W, x0 + tw + (0 if c == cols - 1 else 1))
+                        y1 = min(H, y0 + th + (0 if r == rows - 1 else 1))
+                        name = "tile_r%02d_c%02d_x%d_y%d.psd" % (r, c, x0, y0)
+                        lbl.configure(text="渲染第 %d / %d 块  %d×%d"
+                                           % (done + 1, total, x1 - x0, y1 - y0))
+                        prog.update()
+                        try:
+                            tile = self.render_region((x0, y0, x1, y1))
+                            tmp_psd = os.path.join(tmpdir, "t_%d_%d.psd" % (r, c))
+                            psd_io.write_psd(tmp_psd, tile.width, tile.height,
+                                             [{"name": "块", "img": tile, "offset": (0, 0),
+                                               "visible": True, "opacity": 1.0,
+                                               "group": None}])
+                            with open(tmp_psd, "rb") as f:
+                                z.writestr(name, f.read())
+                            os.remove(tmp_psd)
+                            manifest["tiles"].append({
+                                "file": name, "row": r, "col": c,
+                                "x": x0, "y": y0,
+                                "width": tile.width, "height": tile.height})
+                        except Exception as ex:
+                            failed.append("第 %d 块（%s）：%s: %s"
+                                          % (done + 1, name, type(ex).__name__, ex))
                         done += 1
                         bar["value"] = int(done * 100 / total)
-                        lbl.configure(text="第 %d / %d 块  %d×%d" % (done, total, tile.width, tile.height))
-                        prog.update()
-                import json
                 manifest["count"] = done
+                manifest["failed"] = len(failed)
                 z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        except RuntimeError:
+            prog.destroy()
+            shutil.rmtree(tmpdir, ignore_errors=True)
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+            self.toast("已取消分块导出")
+            return None
+        except Exception as ex:
+            prog.destroy()
+            shutil.rmtree(tmpdir, ignore_errors=True)
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+            messagebox.showerror("分块导出失败", "%s: %s" % (type(ex).__name__, ex))
+            return None
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
-            prog.destroy()
-        self.size_mb = os.path.getsize(path) / 1e6
+            try:
+                prog.destroy()
+            except Exception:
+                pass
+
+        if failed:
+            messagebox.showwarning(
+                "部分块失败",
+                "%d / %d 块导出成功，%d 块失败：\n\n%s"
+                % (len(manifest["tiles"]), total, len(failed),
+                   "\n".join(failed[:6]) + ("\n…" if len(failed) > 6 else "")))
+        size_mb = os.path.getsize(path) / 1e6 if os.path.exists(path) else 0
         self.toast("已导出 %d 块 PSD：%s（%.1f MB）"
-                   % (done, os.path.basename(path), self.size_mb))
+                   % (len(manifest["tiles"]), os.path.basename(path), size_mb))
+        return path
 
     def show_help(self):
         win = tk.Toplevel(self)

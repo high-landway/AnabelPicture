@@ -91,7 +91,10 @@ for count, (cols, rows) in cases.items():
         names = z.namelist()
         mani = json.loads(z.read("manifest.json"))
         psds = [n for n in names if n.endswith(".psd")]
-        check("%d 块 PSD 数量正确" % count, len(psds) == count, str(len(psds)))
+        check("%d 块 PSD 数量正确" % count, len(psds) == count,
+              "%d 个，示例 %s" % (len(psds), psds[0] if psds else "-"))
+        check("%d 块文件名可移植" % count, all(n.startswith("tile_") for n in psds),
+              psds[0] if psds else "-")
         check("%d 块 meta 正确" % count,
               (mani["cols"], mani["rows"], mani["count"]) == (cols, rows, count),
               str((mani["cols"], mani["rows"], mani["count"])))
