@@ -115,7 +115,14 @@ class ViewMixin:
         return img
 
     def _draw_one(self, base, src, offset, opacity, z, level, view, src_scale=1.0):
-        """把 src 画到 base。src_scale = src 像素 / 文档像素。"""
+        """把 src 画到 base。src_scale = src 像素 / 文档像素。
+
+        level > 0 说明 src 是 1/2^level 的 mipmap，必须把比例折算进去，
+        否则图层会按 1/2^k 绘制，画面看起来“缩到某个角落”。
+        """
+        if level and src_scale == 1.0:
+            # src 是该图层 1/2^level 的 mipmap：src 像素 / 文档像素 = 1/2^level
+            src_scale = 1.0 / float(1 << int(level))
         lx0 = offset[0]
         ly0 = offset[1]
         lw = src.width / float(src_scale)

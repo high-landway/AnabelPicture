@@ -28,6 +28,7 @@ class FilesMixin:
             ("打开大图", "PNG/JPG/BMP/TIF/WEBP/GIF 等任意尺寸：自动建缩放金字塔，几十 MB 也在 1 秒内"),
             ("导出…", "一个入口，可选 PNG / ZIP / PSD / GMAP 四种格式"),
             ("PSD / PSB", "导出时选 .psb 即写成大文档格式（尺寸上限 30 万像素）"),
+            ("高级导出", "把画面切成 4/9/16/32 块，每块存成 PSD，整体打成一个 ZIP"),
             ("GMAP 地图包", "GameMap 直接打开：512 瓦片 + 可选算子（小图层→算子）；"
                             "图层名写「红一 5-3-4」会自动变成攻-防-动"),
             ("Ctrl + Z", "撤销"),
@@ -863,11 +864,19 @@ class FilesMixin:
         win = tk.Toplevel(self)
         win.title("导出")
         win.configure(bg=PANEL)
-        win.geometry("440x330")
+        win.geometry("460x420")
+        win.minsize(420, 360)
+        win.resizable(True, True)
         win.transient(self)
 
+        # 先放底部按钮栏：即使内容再多、或者高 DPI 把字体放大，按钮也不会被挤出窗口
+        bar = tk.Frame(win, bg=PANEL)
+        bar.pack(side="bottom", fill="x", padx=18, pady=12)
+
         mode = tk.StringVar(value="png")
-        tk.Label(win, text="选择导出格式", bg=PANEL, fg=INK, anchor="w",
+        top = tk.Frame(win, bg=PANEL)
+        top.pack(side="top", fill="both", expand=True)
+        tk.Label(top, text="选择导出格式", bg=PANEL, fg=INK, anchor="w",
                  font=("Microsoft YaHei", 11)).pack(fill="x", padx=18, pady=(16, 8))
 
         options = (
@@ -877,7 +886,7 @@ class FilesMixin:
             ("gmap", "GMAP 地图包", "GameMap 可直接打开：512 瓦片金字塔 + meta.json", ".gmap"),
         )
         for val, title, desc, _ext in options:
-            row = tk.Frame(win, bg=PANEL)
+            row = tk.Frame(top, bg=PANEL)
             row.pack(fill="x", padx=14, pady=3)
             tk.Radiobutton(row, text=title, value=val, variable=mode, bg=PANEL, fg=INK,
                            selectcolor="#1a2338", activebackground=PANEL,
@@ -885,7 +894,7 @@ class FilesMixin:
             tk.Label(row, text="    " + desc, bg=PANEL, fg=DIM, anchor="w",
                      font=("Microsoft YaHei", 9)).pack(anchor="w")
 
-        info = tk.Label(win, text="", bg=PANEL, fg=DIM, anchor="w",
+        info = tk.Label(top, text="", bg=PANEL, fg=DIM, anchor="w",
                         font=("Microsoft YaHei", 9))
         info.pack(fill="x", padx=18, pady=(6, 0))
 
@@ -897,8 +906,6 @@ class FilesMixin:
                 txt += "（%d 层待解码，将自动解码）" % pending
             info.configure(text=txt)
 
-        for v in ("png", "zip", "psd"):
-            pass
         mode.trace_add("write", lambda *a: upd())
         upd()
 
@@ -931,11 +938,152 @@ class FilesMixin:
                 traceback.print_exc()
                 messagebox.showerror("导出失败", str(ex))
 
-        bar = tk.Frame(win, bg=PANEL); bar.pack(side="bottom", fill="x", padx=18, pady=14)
         tk.Button(bar, text="取消", command=win.destroy, bg="#1a2338", fg=INK,
                   relief="flat", pady=8).pack(side="left", fill="x", expand=True, padx=(0, 4))
-        tk.Button(bar, text="选择位置并导出", command=do_export, bg="#0d3b52", fg="#d8fbff",
-                  relief="flat", pady=8).pack(side="left", fill="x", expand=True, padx=(4, 0))
+        tk.Button(bar, text="导出", command=do_export, bg="#0d3b52", fg="#d8fbff",
+                  relief="flat", pady=8,
+                  font=("Microsoft YaHei", 10, "bold")).pack(side="left", fill="x",
+                                                             expand=True, padx=(4, 4))
+        tk.Button(bar, text="高级导出…", command=lambda: (win.destroy(), self.advanced_export_dialog()),
+                  bg="#2a1f3d", fg=INK, relief="flat", pady=8).pack(side="left", fill="x",
+                                                                    expand=True, padx=(4, 0))
+
+    # 分块布局：块数 → (列, 行)
+    TILE_LAYOUTS = ((4, (2, 2)), (9, (3, 3)), (16, (4, 4)), (32, (4, 8)))
+
+    def advanced_export_dialog(self):
+        """高级导出：把画面切成 4/9/16/32 块，每块写成 PSD，打包成一个 ZIP。"""
+        if not self.doc_w:
+            self.toast("请先打开一张图片")
+            return
+        win = tk.Toplevel(self)
+        win.title("高级导出 — 分块 PSD 包")
+        win.configure(bg=PANEL)
+        win.geometry("470x430")
+        win.minsize(430, 380)
+        win.transient(self)
+
+        bar = tk.Frame(win, bg=PANEL)
+        bar.pack(side="bottom", fill="x", padx=18, pady=12)
+
+        tk.Label(win, text="分块导出（每块一个 PSD，整体打成一个 ZIP）",
+                 bg=PANEL, fg=INK, anchor="w",
+                 font=("Microsoft YaHei", 11)).pack(fill="x", padx=18, pady=(16, 4))
+        tk.Label(win, text="适合超大画幅：分给多人绘制，或分块导入其他软件；"
+                           "块与块之间有 1px 重叠以避免接缝。",
+                 bg=PANEL, fg=DIM, anchor="w", justify="left",
+                 font=("Microsoft YaHei", 9)).pack(fill="x", padx=18, pady=(0, 8))
+
+        choice = tk.IntVar(value=4)
+        for count, (cols, rows) in self.TILE_LAYOUTS:
+            tw = (self.doc_w + cols - 1) // cols
+            th = (self.doc_h + rows - 1) // rows
+            row = tk.Frame(win, bg=PANEL)
+            row.pack(fill="x", padx=16, pady=2)
+            tk.Radiobutton(row, text="%d 块（%d × %d）" % (count, cols, rows), value=count,
+                           variable=choice, bg=PANEL, fg=INK, selectcolor="#1a2338",
+                           activebackground=PANEL, anchor="w",
+                           font=("Microsoft YaHei", 10, "bold")).pack(side="left")
+            tk.Label(row, text="每块约 %d × %d" % (tw, th), bg=PANEL, fg=DIM,
+                     font=("Microsoft YaHei", 9)).pack(side="left", padx=(10, 0))
+
+        info = tk.Label(win, text="", bg=PANEL, fg=DIM, anchor="w",
+                        font=("Microsoft YaHei", 9))
+        info.pack(fill="x", padx=18, pady=(10, 0))
+
+        def upd(*_):
+            n = choice.get()
+            cols, rows = dict(self.TILE_LAYOUTS)[n]
+            info.configure(text="文档 %d×%d → %d 块（%d 列 × %d 行），全部 PSD 无损保存在一个 ZIP 里"
+                                % (self.doc_w, self.doc_h, n, cols, rows))
+        choice.trace_add("write", lambda *a: upd())
+        upd()
+
+        def do_it():
+            cols, rows = dict(self.TILE_LAYOUTS)[choice.get()]
+            path = self.ask_save(title="保存分块 PSD 包", defaultextension=".zip",
+                                 filetypes=[("ZIP 压缩包", "*.zip")])
+            if not path:
+                return
+            win.destroy()
+            try:
+                self.export_tiles_psd(path, cols, rows)
+            except Exception as ex:
+                import traceback
+                traceback.print_exc()
+                messagebox.showerror("分块导出失败", str(ex))
+
+        tk.Button(bar, text="取消", command=win.destroy, bg="#1a2338", fg=INK,
+                  relief="flat", pady=8).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        tk.Button(bar, text="导出", command=do_it, bg="#0d3b52", fg="#d8fbff",
+                  relief="flat", pady=8,
+                  font=("Microsoft YaHei", 10, "bold")).pack(side="left", fill="x",
+                                                             expand=True, padx=(4, 0))
+
+    def export_tiles_psd(self, path, cols, rows):
+        """把合成后的画面切成 cols×rows 块，每块写成 PSD，一起放进一个 ZIP。"""
+        import psd_io
+        self.materialize_all()
+        W, H = int(self.doc_w), int(self.doc_h)
+        flat = self.flatten()
+        if flat.mode != "RGBA":
+            flat = flat.convert("RGBA")
+
+        prog = tk.Toplevel(self)
+        prog.title("正在分块导出…")
+        prog.configure(bg=PANEL)
+        prog.geometry("360x120")
+        prog.transient(self)
+        lbl = tk.Label(prog, text="准备…", bg=PANEL, fg=INK, anchor="w")
+        lbl.pack(fill="x", padx=14, pady=(14, 4))
+        bar = ttk.Progressbar(prog, maximum=100)
+        bar.pack(fill="x", padx=14, pady=6)
+        prog.update()
+
+        tw = (W + cols - 1) // cols
+        th = (H + rows - 1) // rows
+        manifest = {"source": os.path.basename(getattr(self, "_last_target", "") or ""),
+                    "width": W, "height": H, "cols": cols, "rows": rows,
+                    "tileWidth": tw, "tileHeight": th,
+                    "overlap": 1, "format": "PSD", "tiles": []}
+        import tempfile, shutil
+        tmpdir = tempfile.mkdtemp(prefix="anabel_tiles_")
+        total = cols * rows
+        done = 0
+        try:
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+                for r in range(rows):
+                    for c in range(cols):
+                        x0 = c * tw
+                        y0 = r * th
+                        # 相邻块各多取 1px，避免拼回去出现接缝
+                        x1 = min(W, (c + 1) * tw + (0 if c == cols - 1 else 1))
+                        y1 = min(H, (r + 1) * th + (0 if r == rows - 1 else 1))
+                        tile = flat.crop((x0, y0, x1, y1))
+                        name = "块_r%dc%02d_%d-%d.psd" % (r, c, x0, y0)
+                        tmp_psd = os.path.join(tmpdir, "%d_%d.psd" % (r, c))
+                        psd_io.write_psd(tmp_psd, tile.width, tile.height,
+                                         [{"name": "块", "img": tile, "offset": (0, 0),
+                                           "visible": True, "opacity": 1.0, "group": None}])
+                        with open(tmp_psd, "rb") as f:
+                            z.writestr(name, f.read())
+                        os.remove(tmp_psd)
+                        manifest["tiles"].append({
+                            "file": name, "row": r, "col": c,
+                            "x": x0, "y": y0, "width": tile.width, "height": tile.height})
+                        done += 1
+                        bar["value"] = int(done * 100 / total)
+                        lbl.configure(text="第 %d / %d 块  %d×%d" % (done, total, tile.width, tile.height))
+                        prog.update()
+                import json
+                manifest["count"] = done
+                z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+            prog.destroy()
+        self.size_mb = os.path.getsize(path) / 1e6
+        self.toast("已导出 %d 块 PSD：%s（%.1f MB）"
+                   % (done, os.path.basename(path), self.size_mb))
 
     def show_help(self):
         win = tk.Toplevel(self)
