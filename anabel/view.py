@@ -99,9 +99,11 @@ class ViewMixin:
             if not L.visible or getattr(L, "pending", False):
                 continue
             layer = L.img
-            if ps != 1.0:
-                layer = layer.resize((max(1, int(round(layer.width * ps))),
-                                      max(1, int(round(layer.height * ps)))), Image.BILINEAR)
+            src_scale = getattr(L, "scale", 1.0) or 1.0
+            f = ps / src_scale
+            if abs(f - 1.0) > 1e-6:
+                layer = layer.resize((max(1, int(round(layer.width * f))),
+                                      max(1, int(round(layer.height * f)))), Image.BILINEAR)
             if L.opacity < 0.999:
                 layer = layer.copy()
                 layer.putalpha(layer.split()[3].point(lambda v: int(v * L.opacity)))
@@ -120,8 +122,8 @@ class ViewMixin:
         level > 0 说明 src 是 1/2^level 的 mipmap，必须把比例折算进去，
         否则图层会按 1/2^k 绘制，画面看起来“缩到某个角落”。
         """
-        if level and src_scale == 1.0:
-            # src 是该图层 1/2^level 的 mipmap：src 像素 / 文档像素 = 1/2^level
+        if level and abs(src_scale - 1.0) < 1e-9:
+            # 兜底：调用方没给比例时，按“该图层 1/2^level 的 mipmap”估算
             src_scale = 1.0 / float(1 << int(level))
         lx0 = offset[0]
         ly0 = offset[1]
@@ -170,7 +172,8 @@ class ViewMixin:
                 if not self._layer_in_view(layer):
                     continue
                 self._draw_one(base, self._mip(layer, level), layer.offset,
-                               layer.opacity, z, level, view)
+                               layer.opacity, z, level, view,
+                               src_scale=(getattr(layer, "scale", 1.0) or 1.0) / (1 << level))
                 drawn += 1
                 if drawn > 120:
                     break
@@ -186,7 +189,8 @@ class ViewMixin:
                 if not self._layer_in_view(layer):
                     continue
                 self._draw_one(base, self._mip(layer, level), layer.offset,
-                               layer.opacity, z, level, view)
+                               layer.opacity, z, level, view,
+                               src_scale=(getattr(layer, "scale", 1.0) or 1.0) / (1 << level))
             return base
 
         below = self._plate(0, act) if act > 0 else None
@@ -196,7 +200,8 @@ class ViewMixin:
         if 0 <= act < n:
             L = self.layers[act]
             if L.visible and not getattr(L, "pending", False):
-                self._draw_one(base, self._mip(L, level), L.offset, L.opacity, z, level, view)
+                self._draw_one(base, self._mip(L, level), L.offset, L.opacity, z, level, view,
+                               src_scale=(getattr(L, "scale", 1.0) or 1.0) / (1 << level))
         if above is not None:
             self._draw_one(base, above, (0, 0), 1.0, z, 0, view, src_scale=ps)
         return base

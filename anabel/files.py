@@ -342,6 +342,26 @@ class FilesMixin:
         self.active += 1
         self.refresh_layers(); self.redraw()
 
+    def _layer_full_image(self, L):
+        """取图层图像，并保证它是文档像素尺度（低分辨率层会解码或放大）。"""
+        sc = getattr(L, "scale", 1.0) or 1.0
+        if sc >= 0.999:
+            return L.img
+        if getattr(L, "loader", None) is not None and not getattr(L, "pending", False):
+            try:
+                if self.materialize(L, 1.0):
+                    sc = getattr(L, "scale", 1.0) or 1.0
+                    if sc >= 0.999:
+                        return L.img
+            except Exception:
+                pass
+        img = L.img
+        try:
+            return img.resize((max(1, int(round(img.width / sc))),
+                               max(1, int(round(img.height / sc)))), Image.BILINEAR)
+        except Exception:
+            return img
+
     def flatten(self):
         key = (self._content_version, self.doc_w, self.doc_h,
                tuple((id(L.img), L.offset, L.visible, round(L.opacity, 3)) for L in self.layers))
@@ -351,7 +371,8 @@ class FilesMixin:
         for L in self.layers:
             if not L.visible or getattr(L, "pending", False):
                 continue
-            layer = L.img
+            # 低分辨率图层先还原到文档尺度，否则会按 1/8 之类的尺寸贴在左上角
+            layer = self._layer_full_image(L)
             if L.opacity < 0.999:
                 layer = layer.copy()
                 layer.putalpha(layer.split()[3].point(lambda v: int(v * L.opacity)))
@@ -605,7 +626,7 @@ class FilesMixin:
         for L in self.layers:
             if id(L) in exclude or not L.visible or getattr(L, "pending", False):
                 continue
-            layer = L.img
+            layer = self._layer_full_image(L)
             if L.opacity < 0.999:
                 layer = layer.copy()
                 layer.putalpha(layer.split()[3].point(lambda v: int(v * L.opacity)))
@@ -1031,22 +1052,24 @@ class FilesMixin:
         th = max(1, y1 - y0)
         out = Image.new("RGBA", (tw, th), background or (0, 0, 0, 0))
         for L in self.layers:
-            if not L.visible or getattr(L, "pending", False):
-                if getattr(L, "pending", False) and L.loader is not None and L.visible:
-                    # 这块用到了它，按原分辨率解一层（只解这一层）
-                    try:
-                        self.materialize(L, 1.0)
-                    except Exception:
-                        continue
-                else:
-                    continue
+            if not L.visible:
+                continue
+            # 待解码或分辨率不足的图层：这块用得到，就只解这一层
+            if getattr(L, "pending", False) and L.loader is not None:
+                try:
+                    self.materialize(L, 1.0)
+                except Exception:
+                    pass
+            if getattr(L, "pending", False):
+                continue
+            full = self._layer_full_image(L)
             lx, ly = int(L.offset[0]), int(L.offset[1])
-            lw, lh = L.img.size
+            lw, lh = full.size
             ix0 = max(x0, lx); iy0 = max(y0, ly)
             ix1 = min(x1, lx + lw); iy1 = min(y1, ly + lh)
             if ix1 <= ix0 or iy1 <= iy0:
                 continue
-            piece = L.img.crop((ix0 - lx, iy0 - ly, ix1 - lx, iy1 - ly))
+            piece = full.crop((ix0 - lx, iy0 - ly, ix1 - lx, iy1 - ly))
             if L.opacity < 0.999:
                 piece = piece.copy()
                 piece.putalpha(piece.split()[3].point(lambda v: int(v * L.opacity)))

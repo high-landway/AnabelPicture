@@ -115,7 +115,7 @@ pyinstaller --noconfirm --onedir --windowed --name AnabelPicture ^
 
 ## 测试
 
-23 套、366 项无界面回归测试，直接 `python test_xxx.py`：
+24 套、374 项无界面回归测试，直接 `python test_xxx.py`：
 
 ```
 test_cerase.py         色擦尺寸
@@ -138,6 +138,7 @@ test_psb.py            PSB 读写往返（probe_psd / 编辑器打开 / 导出 .
 test_bigfile.py        超大文件转换缓存包 + 只解码可见图层
 test_memory.py         超大画布的内存预算与按需分配
 test_v56.py            导出按钮可见性 / 高级导出分块 / 缩放不跳视
+test_scale.py          低分辨率图层的显示与导出比例（分块黑块回归）
 test_perf.py           大图解码与逐帧重绘性能
 test_ui32.py / ui33.py 工具栏布局
 ```
@@ -163,7 +164,7 @@ anabel/
   files.py             打开图片/归档、导出 PNG/ZIP/PSD/GMAP、帮助面板
   selftest.py          无界面自检
 requirements.txt       依赖
-test_*.py              回归测试（23 套 / 366 项）
+test_*.py              回归测试（24 套 / 374 项）
 ```
 
 实现拆成 Mixin 是为了让每个文件的职责单一；`MapEditor` 仍是唯一的类，所有方法通过 `self` 互通，行为与拆分前一致。
