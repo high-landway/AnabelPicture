@@ -404,8 +404,14 @@ class CoreMixin:
         tk.Scale(f, from_=0, to=160, orient="horizontal", variable=self.btol_var,
                  bg=PANEL, fg=INK, highlightthickness=0, troughcolor="#1a2338",
                  command=lambda v: setattr(self, "bucket_tol", int(float(v)))).pack(fill="x", padx=8)
-        tk.Label(f, text="点击画布填充连通区域", bg=PANEL, fg=DIM,
-                 font=("Microsoft YaHei", 9), anchor="w").pack(fill="x", padx=10, pady=4)
+        self.bucket_layer_only = tk.BooleanVar(value=True)
+        tk.Checkbutton(f, text="只按当前图层判断边界", variable=self.bucket_layer_only,
+                       bg=PANEL, fg=INK, selectcolor="#1a2338", activebackground=PANEL,
+                       font=("Microsoft YaHei", 9)).pack(anchor="w", padx=8, pady=(2, 0))
+        tk.Label(f, text="勾选：其他图层画的内容不会挡住填充\n"
+                         "取消：按整幅画面颜色判断（旧行为）",
+                 bg=PANEL, fg=DIM, font=("Microsoft YaHei", 8),
+                 justify="left", anchor="w").pack(fill="x", padx=10, pady=(0, 4))
         self.opt_frames["bucket"] = f
 
         # 蒙版

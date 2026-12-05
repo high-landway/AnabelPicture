@@ -418,18 +418,88 @@ class PaintMixin:
         return out
 
     def bucket_fill(self, x, y):
+        """油漆桶：默认只按当前图层的像素判断边界，不受其他图层遮挡影响。"""
         L = self.active_layer()
         if L is None:
             return
         self.stroke_region = None
         self.materialize(L)
-        self.push_undo()
-        self._ensure_writable(L)
         W, H = self.doc_w, self.doc_h
         xi, yi = int(x), int(y)
         if not (0 <= xi < W and 0 <= yi < H):
             return
+        flag = getattr(self, "bucket_layer_only", True)
+        try:
+            flag = bool(flag.get())        # Tk 变量
+        except AttributeError:
+            flag = bool(flag)
+        if flag:
+            self.bucket_fill_layer(L, xi, yi)
+        else:
+            self.bucket_fill_composite(L, xi, yi)
 
+    def _flood_fill_into(self, L, region, local_origin=None):
+        """把 region（True 的位置）按当前颜色/不透明度写进图层。"""
+        arr = np.asarray(L.img).copy()
+        col = self.hex_rgb(self.color)
+        arr[..., 0][region] = col[0]
+        arr[..., 1][region] = col[1]
+        arr[..., 2][region] = col[2]
+        arr[..., 3][region] = int(255 * self.opacity)
+        L.img = Image.fromarray(arr, "RGBA")
+        L.version = getattr(L, "version", 0) + 1
+        self.touch()
+        self.redraw()
+        self.refresh_layers()
+
+    def bucket_fill_layer(self, L, xi, yi):
+        """按当前图层自身像素填充（图层坐标），别的图层画了什么都不影响边界。"""
+        lx, ly = int(L.offset[0]), int(L.offset[1])
+        w, h = L.img.size
+        xa, ya = xi - lx, yi - ly
+        if not (0 <= xa < w and 0 <= ya < h):
+            self.toast("点击处在当前图层范围外：油漆桶按当前图层填充，请点在图层内容上")
+            return False
+
+        self.push_undo()
+        self._ensure_writable(L)
+        arr = np.asarray(L.img)
+        alpha = arr[:, :, 3].astype(np.int32)
+        tol = max(0, int(getattr(self, "bucket_tol", 32)))
+        seed_alpha = int(alpha[ya, xa])
+        if seed_alpha <= 8:
+            # 点在透明处：填满与该点连通的透明区域
+            match = alpha <= 8
+        else:
+            rgb = arr[:, :, :3].astype(np.int32)
+            seed = rgb[ya, xa]
+            match = (np.abs(rgb - seed).max(axis=2) <= tol) & (alpha > 8)
+
+        if getattr(L, "mask", None) is not None:
+            try:
+                sub = np.asarray(L.mask) > 127
+                if sub.shape == match.shape:
+                    match = match & sub
+                    if not match[ya, xa]:
+                        ys, xs = np.nonzero(match)
+                        if not xs.size:
+                            return False
+                        k = int(np.argmin((xs - xa) ** 2 + (ys - ya) ** 2))
+                        xa, ya = int(xs[k]), int(ys[k])
+            except Exception:
+                pass
+
+        region = self._flood(match, xa, ya)
+        if not region.any():
+            return False
+        self._flood_fill_into(L, region)
+        return True
+
+    def bucket_fill_composite(self, L, xi, yi):
+        """旧行为：按整幅合成图像判断边界（其他图层的内容会挡住填充）。"""
+        self.push_undo()
+        self._ensure_writable(L)
+        W, H = self.doc_w, self.doc_h
         comp = np.asarray(self.flatten().convert("RGB")).astype(np.int32)
         seed = comp[yi, xi]
         match = (np.abs(comp - seed).max(axis=2) <= max(0, self.bucket_tol))
@@ -454,14 +524,13 @@ class PaintMixin:
         region = self._flood(match, xi, yi)
         if not region.any():
             return
-
         ys, xs = np.nonzero(region)
         bx0, by0 = int(xs.min()), int(ys.min())
         bx1, by1 = int(xs.max()) + 1, int(ys.max()) + 1
         self._grow_layer(L, (bx0, by0, bx1, by1))
         lx, ly = L.offset
-        arr = np.asarray(L.img).copy()
         sub = region[by0:by1, bx0:bx1]
+        arr = np.asarray(L.img).copy()
         t = arr[by0 - ly:by1 - ly, bx0 - lx:bx1 - lx]
         rgb = self.hex_rgb(self.color)
         t[sub, 0] = rgb[0]; t[sub, 1] = rgb[1]; t[sub, 2] = rgb[2]
