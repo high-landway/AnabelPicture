@@ -55,13 +55,23 @@ app.redraw()
 app.update()
 out = app.compose(*app.canvas_size())
 a = np.asarray(out.convert("RGB"))
-pts = {(100, 100): (220, 40, 40), (700, 100): (40, 200, 40), (100, 500): (40, 40, 200)}
+vw, vh = app.canvas_size()
+# 取样点必须落在窗口可见范围内（CI 上窗口可能只有 600 像素宽）
+samples = [(min(100, vw - 2), min(100, vh - 2)),
+           (min(W - 10, vw - 2), min(100, vh - 2)),
+           (min(100, vw - 2), min(H - 10, vh - 2))]
 bad = []
-for (x, y), want in pts.items():
+checked = 0
+for (x, y) in samples:
+    if not (0 <= x < a.shape[1] and 0 <= y < a.shape[0]):
+        continue
+    want = tuple(int(v) for v in np.asarray(full)[y, x, :3])
     got = tuple(int(v) for v in a[y, x])
+    checked += 1
     if any(abs(g - w) > 12 for g, w in zip(got, want)):
         bad.append("(%d,%d) 期望%s 实际%s" % (x, y, want, got))
-check("低分辨率图层 1:1 显示位置正确", not bad, "; ".join(bad) if bad else "三象限颜色正确")
+check("低分辨率图层 1:1 显示位置正确", checked >= 3 and not bad,
+      ("; ".join(bad) if bad else "取样 %d 点，颜色与源图一致" % checked))
 
 # ---------- 2) 缩小显示（走 mip）也要正确 ----------
 app.zoom = 0.3
@@ -80,11 +90,12 @@ check("低分辨率图层缩小显示正确", got2 is not None and abs(got2[1] -
 flat = app.flatten()
 fa = np.asarray(flat.convert("RGB"))
 bad3 = []
-for (x, y), want in pts.items():
+for (x, y) in samples:
+    want = tuple(int(v) for v in np.asarray(full)[y, x, :3])
     got = tuple(int(v) for v in fa[y, x])
     if any(abs(g - w) > 12 for g, w in zip(got, want)):
         bad3.append("(%d,%d) 期望%s 实际%s" % (x, y, want, got))
-check("flatten 按 scale 还原", not bad3, "; ".join(bad3) if bad3 else "三象限颜色正确")
+check("flatten 按 scale 还原", not bad3, "; ".join(bad3) if bad3 else "取样点颜色与源图一致")
 
 # ---------- 4) 分块导出：每块都不能是黑的 ----------
 L2 = m.Layer("底", low)          # 重新造一份，flatten 可能已把它升级
