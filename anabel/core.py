@@ -113,6 +113,7 @@ class CoreMixin:
         self.preview_img = None      # 提取预览覆盖层（RGBA，整幅）
 
         self._set_window_icon()
+        self.load_text_cfg()
         self._build_ui()
         self.load_palette()
         self.redraw_palette()
@@ -333,7 +334,8 @@ class CoreMixin:
         tools = (("平移", "pan"), ("画笔", "brush"), ("橡皮", "eraser"),
                  ("色擦", "color_erase"), ("吸色", "pick"), ("框选", "rect"),
                  ("拖参考", "ref_move"), ("油漆桶", "bucket"), ("蒙版", "mask_tool"),
-                 ("移动层", "move_layer"), ("缩放层", "scale_layer"))
+                 ("移动层", "move_layer"), ("缩放层", "scale_layer"),
+                 ("文字", "text"))
         for idx, (name, key) in enumerate(tools):
             b = tk.Button(tf, text=name, command=lambda k=key: self.set_tool(k),
                           bg="#1a2338", fg=INK, relief="flat", bd=0, pady=4)
@@ -430,6 +432,11 @@ class CoreMixin:
                  bg=PANEL, fg=DIM, justify="left",
                  font=("Microsoft YaHei", 9)).pack(fill="x", padx=10, pady=6)
         self.opt_frames["scale_layer"] = f
+
+        # 文字
+        f = tk.Frame(self.opt_holder, bg=PANEL)
+        self.build_text_options(f)
+        self.opt_frames["text"] = f
 
         # 提示类
         for kind, text in (("pan", "拖动平移画布\n滚轮缩放"),

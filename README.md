@@ -64,6 +64,14 @@
 - **移动层**（拖动 / 方向键微调 1px，Shift 10px）
 - **缩放层**（拖动缩放 / 右键输入精确尺寸，锚点可选中心或左上角）
 
+### 文字
+
+- **文字工具**：点画布任意位置弹出输入框，支持多行、粗体、斜体、行距
+- **字体**：自动扫描系统字体（`C:\Windows\Fonts`、用户字体目录、程序目录下 `fonts\`），
+  实测本机 **387 个字体文件 / 215 个字体族**，可随时「重新扫描字体」
+- **颜色与字号**：字号 6–400，取色器任意颜色；默认字体优先选能显示中文的（微软雅黑等）
+- 写入即像素，支持 Ctrl+Z 撤销
+
 ### 图像处理
 
 - **高级提取 ▾**：河流 / 国界 / 海岸线（可指定输出颜色）
@@ -115,7 +123,7 @@ pyinstaller --noconfirm --onedir --windowed --name AnabelPicture ^
 
 ## 测试
 
-24 套、374 项无界面回归测试，直接 `python test_xxx.py`：
+25 套、395 项无界面回归测试，直接 `python test_xxx.py`：
 
 ```
 test_cerase.py         色擦尺寸
@@ -139,6 +147,7 @@ test_bigfile.py        超大文件转换缓存包 + 只解码可见图层
 test_memory.py         超大画布的内存预算与按需分配
 test_v56.py            导出按钮可见性 / 高级导出分块 / 缩放不跳视
 test_scale.py          低分辨率图层的显示与导出比例（分块黑块回归）
+test_text.py           文字工具（字体扫描/写入/颜色/字号/多行/撤销）
 test_perf.py           大图解码与逐帧重绘性能
 test_ui32.py / ui33.py 工具栏布局
 ```
@@ -162,9 +171,10 @@ anabel/
   selection.py         选区、裁剪、复制粘贴
   psd_ops.py           PSD 打开与按需解码
   files.py             打开图片/归档、导出 PNG/ZIP/PSD/GMAP、帮助面板
+  text.py              文字工具（字体扫描、插入对话框、写入图层）
   selftest.py          无界面自检
 requirements.txt       依赖
-test_*.py              回归测试（24 套 / 374 项）
+test_*.py              回归测试（25 套 / 395 项）
 ```
 
 实现拆成 Mixin 是为了让每个文件的职责单一；`MapEditor` 仍是唯一的类，所有方法通过 `self` 互通，行为与拆分前一致。

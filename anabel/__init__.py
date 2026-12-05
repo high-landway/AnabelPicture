@@ -14,10 +14,12 @@ from .image_ops import ImageOpsMixin
 from .selection import SelectionMixin
 from .psd_ops import PsdMixin
 from .files import FilesMixin
+from .text import TextMixin
 
 
 class MapEditor(CoreMixin, ViewMixin, PaintMixin, LayersMixin,
-                ImageOpsMixin, SelectionMixin, PsdMixin, FilesMixin, tk.Tk):
+                ImageOpsMixin, SelectionMixin, PsdMixin, FilesMixin,
+                TextMixin, tk.Tk):
     """图像编辑器主窗口；各功能见对应 Mixin。"""
 
 

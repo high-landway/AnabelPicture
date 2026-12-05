@@ -367,6 +367,8 @@ class ViewMixin:
             self.drag_mode = "rect"; self.drag = (x, y); self.sel = (x, y, x, y); return
         if self.tool == "pick":
             self.pick_color_at(int(x), int(y)); return
+        if self.tool == "text":
+            self.text_dialog(x, y); return
         if self.tool == "ref_move":
             self.drag_mode = "ref"; self.drag = (x, y); return
         if self.tool == "bucket":
